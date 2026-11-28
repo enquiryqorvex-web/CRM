@@ -1,0 +1,141 @@
+"""Local speech-to-text with faster-whisper (Whisper on CTranslate2). Free, runs offline.
+
+- The model downloads once (to backend/models) on first use: small ~ 480 MB, medium ~ 1.5 GB.
+- GPU (CUDA) is used when available; if CUDA libraries are missing it falls back to CPU.
+- One transcription runs at a time so a laptop isn't overloaded.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+from dataclasses import dataclass
+
+from app.ai.llm import AIError
+from app.core.config import get_settings
+
+log = logging.getLogger("qorvex.ai")
+
+_model = None
+_model_desc: str | None = None
+_load_lock = threading.Lock()
+_run_lock = threading.Lock()
+
+
+@dataclass
+class Transcript:
+    text: str  # "[mm:ss] sentence" lines
+    language: str | None
+    language_probability: float | None
+    duration_sec: int
+    model: str
+
+
+def _compute_type(device: str) -> str:
+    ct = get_settings().whisper_compute_type
+    if ct != "auto":
+        return ct
+    return "int8_float16" if device == "cuda" else "int8"
+
+
+def _load(device: str):
+    from faster_whisper import WhisperModel
+
+    s = get_settings()
+    return WhisperModel(
+        s.whisper_model,
+        device=device,
+        compute_type=_compute_type(device),
+        download_root=s.whisper_models_dir,
+    )
+
+
+def _get_model(force_cpu: bool = False):
+    global _model, _model_desc
+    with _load_lock:
+        if _model is not None and not force_cpu:
+            return _model
+        s = get_settings()
+        device = "cpu" if force_cpu else s.whisper_device
+        if device == "auto":
+            try:
+                import ctranslate2
+
+                device = "cuda" if ctranslate2.get_cuda_device_count() > 0 else "cpu"
+            except Exception:
+                device = "cpu"
+        try:
+            _model = _load(device)
+        except Exception as e:
+            if device == "cuda":
+                log.warning("Whisper on CUDA failed (%s); falling back to CPU", e)
+                device = "cpu"
+                _model = _load(device)
+            else:
+                raise AIError(f"Could not load Whisper model '{s.whisper_model}': {e}", retryable=False) from e
+        _model_desc = f"whisper-{s.whisper_model} ({device})"
+        log.info("Loaded %s", _model_desc)
+        return _model
+
+
+def _fmt(t: float) -> str:
+    m, sec = divmod(int(t), 60)
+    return f"{m:02d}:{sec:02d}"
+
+
+def _run(model, path: str):
+    s = get_settings()
+    segments, info = model.transcribe(
+        path,
+        language=s.whisper_language or None,
+        task="transcribe",  # keep the original language; never translate here
+        beam_size=5,
+        vad_filter=True,  # skip silence / hold music
+        initial_prompt=s.whisper_initial_prompt or None,
+        condition_on_previous_text=False,  # reduces repetition loops on long calls
+    )
+    lines = [f"[{_fmt(seg.start)}] {seg.text.strip()}" for seg in segments if seg.text.strip()]  # consumes the generator
+    return lines, info
+
+
+def transcribe(path: str) -> Transcript:
+    if get_settings().stt_provider != "local_whisper":
+        raise AIError("Speech-to-text is switched off (STT_PROVIDER=none). Paste a transcript instead.", retryable=False)
+    with _run_lock:
+        model = _get_model()
+        try:
+            lines, info = _run(model, path)
+        except RuntimeError as e:
+            # Typical on Windows when CUDA is visible but cuBLAS/cuDNN DLLs are missing.
+            if "cuda" in str(e).lower() or "cublas" in str(e).lower() or "cudnn" in str(e).lower():
+                log.warning("Whisper GPU run failed (%s); retrying on CPU", e)
+                model = _get_model(force_cpu=True)
+                lines, info = _run(model, path)
+            else:
+                raise AIError(f"Transcription failed: {e}") from e
+        except Exception as e:
+            msg = str(e)
+            if "Invalid data" in msg or "could not" in msg.lower() or "codec" in msg.lower():
+                raise AIError("This audio file could not be decoded. Try MP3, M4A, WAV or OGG.", retryable=False) from e
+            raise AIError(f"Transcription failed: {msg[:200]}") from e
+
+    if not lines:
+        raise AIError("No speech was detected in this recording.", retryable=False)
+    return Transcript(
+        text="\n".join(lines),
+        language=info.language,
+        language_probability=round(info.language_probability, 2) if info.language_probability is not None else None,
+        duration_sec=int(round(info.duration or 0)),
+        model=_model_desc or get_settings().whisper_model,
+    )
+
+
+def stt_status() -> dict:
+    s = get_settings()
+    return {
+        "provider": s.stt_provider,
+        "model": s.whisper_model if s.stt_provider == "local_whisper" else None,
+        "loaded": _model is not None,
+        "device": _model_desc,
+        "configured": s.stt_provider == "local_whisper",
+    }

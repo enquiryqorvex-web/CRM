@@ -1,0 +1,53 @@
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BACKEND_DIR = Path(__file__).resolve().parents[2]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=BACKEND_DIR / ".env", env_file_encoding="utf-8", extra="ignore")
+
+    app_name: str = "Qorvex API"
+    # SQLite for local dev; PostgreSQL: postgresql+psycopg://user:pass@localhost:5432/qorvex
+    database_url: str = "sqlite:///./qorvex.db"
+    jwt_secret: str = "change-me-in-production"
+    jwt_expire_minutes: int = 60 * 24 * 7
+    cors_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
+
+    # ---------------- AI: LLM (call analysis) ----------------
+    # Swap providers later by changing these values only — no code changes in the routes.
+    llm_provider: Literal["gemini", "none"] = "gemini"
+    gemini_api_key: str = ""
+    # Primary model + comma-separated fallbacks, tried in order when a model is busy (503/504/429).
+    # Flash-Lite is fast and has the most free-tier capacity; bigger Flash models are often busy.
+    gemini_model: str = "gemini-3.5-flash-lite"
+    gemini_fallback_models: str = "gemini-3.6-flash,gemini-3.8-flash"
+    # Free-tier Gemini content may be used by Google to improve its products. Keep True until
+    # you move to a paid key, so the app warns users not to upload confidential client calls.
+    llm_free_tier: bool = True
+    # Per model attempt; a hung model fails over to the next one instead of blocking the user.
+    llm_timeout_seconds: int = 45
+
+    # ---------------- AI: Speech-to-text (local Whisper) ----------------
+    stt_provider: Literal["local_whisper", "none"] = "local_whisper"
+    # tiny | base | small | medium | large-v3 | large-v3-turbo  (bigger = better Tamil, slower)
+    whisper_model: str = "small"
+    whisper_device: Literal["auto", "cpu", "cuda"] = "auto"
+    # auto -> int8 on CPU, int8_float16 on GPU (fits a 4 GB RTX 3050)
+    whisper_compute_type: str = "auto"
+    # Empty = auto-detect. Use "ta" to force Tamil, "en" for English.
+    whisper_language: str = ""
+    whisper_initial_prompt: str = "Sales call between an Indian sales executive and a customer, in Tamil and English."
+    whisper_models_dir: str = str(BACKEND_DIR / "models")
+
+    # ---------------- Uploads ----------------
+    upload_dir: str = str(BACKEND_DIR / "uploads")
+    max_upload_mb: int = 60
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

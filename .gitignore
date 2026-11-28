@@ -1,0 +1,21 @@
+# Python
+backend/.venv/
+__pycache__/
+*.pyc
+backend/*.db
+backend/.env
+
+# Node
+frontend/node_modules/
+frontend/dist/
+frontend/.env*.local
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Call recordings and downloaded Whisper models (never commit customer audio)
+backend/uploads/
+backend/models/
