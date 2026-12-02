@@ -130,6 +130,45 @@ def transcribe(path: str) -> Transcript:
     )
 
 
+def transcribe_clip(path: str, *, language: str | None = None, context: str = "", wait_s: float = 20) -> tuple[str, str | None]:
+    """Fast transcription of a short live-call clip (a few seconds). Returns (text, language).
+
+    Uses greedy decoding for speed and the previous words as a prompt so sentences stay consistent
+    across clips. Waits at most `wait_s` for Whisper (it may be busy with an uploaded recording).
+    """
+    s = get_settings()
+    if s.stt_provider != "local_whisper":
+        raise AIError("Speech-to-text is switched off (STT_PROVIDER=none).", retryable=False)
+    if not _run_lock.acquire(timeout=wait_s):
+        raise AIError("Whisper is busy with another recording. Live transcript will resume shortly.", busy=True)
+    try:
+        model = _get_model()
+        prompt = (s.whisper_initial_prompt + " " + context[-200:]).strip() or None
+
+        def run(m):
+            segments, info = m.transcribe(
+                path,
+                language=language or s.whisper_language or None,
+                task="transcribe",
+                beam_size=1,
+                vad_filter=True,
+                initial_prompt=prompt,
+                condition_on_previous_text=False,
+            )
+            return " ".join(seg.text.strip() for seg in segments if seg.text.strip()), info.language
+
+        try:
+            return run(model)
+        except RuntimeError as e:
+            if any(k in str(e).lower() for k in ("cuda", "cublas", "cudnn")):
+                return run(_get_model(force_cpu=True))
+            raise AIError(f"Transcription failed: {str(e)[:200]}") from e
+        except Exception as e:
+            raise AIError(f"Could not decode this audio clip: {str(e)[:200]}") from e
+    finally:
+        _run_lock.release()
+
+
 def stt_status() -> dict:
     s = get_settings()
     return {

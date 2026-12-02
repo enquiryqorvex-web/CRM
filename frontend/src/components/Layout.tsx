@@ -96,9 +96,9 @@ function UserMenu() {
     <div className="relative">
       <button onClick={() => setOpen((o) => !o)} className="flex items-center gap-2.5 rounded-xl px-2 py-1.5 hover:bg-stone-100">
         <Avatar name={user.name} size="sm" />
-        <div className="hidden text-left leading-tight sm:block">
-          <p className="text-sm font-semibold text-stone-800">{user.name}</p>
-          <p className="text-[11px] capitalize text-stone-500">
+        <div className="hidden max-w-44 text-left leading-tight md:block">
+          <p className="truncate text-sm font-semibold text-stone-800">{user.name}</p>
+          <p className="truncate text-[11px] capitalize text-stone-500">
             {user.role} · {user.org.name}
           </p>
         </div>
@@ -112,6 +112,12 @@ function UserMenu() {
               <p className="truncate text-sm font-semibold">{user.name}</p>
               <p className="truncate text-xs text-stone-500">{user.email}</p>
             </div>
+            {user.role === "admin" && (
+              <div className="flex items-center justify-between border-b border-stone-100 px-3 py-2 text-xs">
+                <span className="text-stone-500">Wallet credits</span>
+                <span className="font-bold tabular-nums text-stone-800">{(user.org.wallet_balance ?? 0).toLocaleString("en-IN")}</span>
+              </div>
+            )}
             <button onClick={logout} className="mt-1 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm text-rose-600 hover:bg-rose-50">
               <LogOut className="size-4" /> Sign out
             </button>
@@ -147,7 +153,7 @@ export function Layout() {
   }
 
   return (
-    <div className="flex h-full">
+    <div className="flex h-full w-full overflow-hidden">
       <aside className="hidden w-64 shrink-0 bg-ink-950 lg:block print:hidden">
         <Sidebar />
       </aside>
@@ -164,32 +170,34 @@ export function Layout() {
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex h-16 print:hidden shrink-0 items-center gap-3 border-b border-paper-dark bg-paper/85 px-4 backdrop-blur sm:px-6">
-          <button className="rounded-lg p-2 text-stone-500 hover:bg-stone-100 lg:hidden" onClick={() => setMobileNav(true)} aria-label="Open menu">
-            <Menu className="size-5" />
-          </button>
-          <form onSubmit={search} className="relative max-w-md flex-1">
-            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-stone-400" />
-            <input
-              id="global-search"
-              className="input border-paper-dark bg-white/70 py-2 pl-9 pr-14 focus:bg-white"
-              placeholder="Search leads by name, phone, city…"
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-            />
-            <kbd className="pointer-events-none absolute right-3 top-1/2 hidden -translate-y-1/2 rounded-md border border-stone-200 bg-white px-1.5 text-[10px] font-semibold text-stone-400 sm:block">
-              Ctrl K
-            </kbd>
-          </form>
-          <div className="ml-auto flex items-center gap-2">
-            <button className="btn-primary px-3 sm:px-4" onClick={() => setNewLead(true)}>
-              <Plus className="size-4" />
-              <span className="hidden sm:inline">New lead</span>
+        <header className="sticky top-0 z-20 shrink-0 border-b border-paper-dark bg-paper/85 backdrop-blur print:hidden">
+          <div className="mx-auto flex h-16 max-w-[1400px] items-center gap-3 px-4 sm:px-6 lg:px-8">
+            <button className="rounded-lg p-2 text-stone-500 hover:bg-stone-100 lg:hidden" onClick={() => setMobileNav(true)} aria-label="Open menu">
+              <Menu className="size-5" />
             </button>
-            <UserMenu />
+            <form onSubmit={search} className="relative min-w-0 max-w-md flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-stone-400" />
+              <input
+                id="global-search"
+                className="input min-w-0 truncate border-paper-dark bg-white/70 py-2 pl-9 pr-3 focus:bg-white lg:pr-16"
+                placeholder="Search leads by name, phone, city…"
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+              />
+              <kbd className="pointer-events-none absolute right-3 top-1/2 hidden -translate-y-1/2 rounded-md border border-stone-200 bg-white px-1.5 text-[10px] font-semibold text-stone-400 lg:block">
+                Ctrl K
+              </kbd>
+            </form>
+            <div className="ml-auto flex shrink-0 items-center gap-2">
+              <button className="btn-primary px-3 sm:px-4" onClick={() => setNewLead(true)}>
+                <Plus className="size-4" />
+                <span className="hidden sm:inline">New lead</span>
+              </button>
+              <UserMenu />
+            </div>
           </div>
         </header>
-        <main className="flex-1 overflow-y-auto print:overflow-visible">
+        <main className="flex-1 overflow-y-auto overflow-x-hidden [scrollbar-gutter:stable] print:overflow-visible">
           <div className="mx-auto max-w-[1400px] p-4 sm:p-6 lg:p-8">
             <Suspense fallback={<PageLoader />}>
               <Outlet />

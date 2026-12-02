@@ -19,3 +19,8 @@ Thumbs.db
 # Call recordings and downloaded Whisper models (never commit customer audio)
 backend/uploads/
 backend/models/
+
+# Generated login files and production backups (contain passwords / customer data)
+backend/ADMIN_LOGIN.txt
+backend/OWNER_LOGIN.txt
+backend/backups/

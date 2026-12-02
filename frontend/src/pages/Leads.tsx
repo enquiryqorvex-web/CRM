@@ -139,7 +139,7 @@ export default function LeadsPage() {
           <>
             {/* Desktop table */}
             <div className="hidden overflow-x-auto md:block">
-              <table className="w-full text-sm">
+              <table className="w-full min-w-[880px] text-sm">
                 <thead>
                   <tr className="border-b border-stone-100 bg-stone-50/60 text-left text-[11px] font-semibold uppercase tracking-wide text-stone-500">
                     <th className="px-5 py-3">Lead</th>
@@ -166,11 +166,11 @@ export default function LeadsPage() {
                             </div>
                           </div>
                         </td>
-                        <td className="px-3 py-3"><StagePill stage={l.stage} /></td>
+                        <td className="whitespace-nowrap px-3 py-3"><StagePill stage={l.stage} /></td>
                         <td className="px-3 py-3"><ScoreBadge score={l.score} /></td>
-                        <td className="px-3 py-3 text-right font-semibold tabular-nums text-stone-700">{inr(l.deal_value)}</td>
-                        {isManager && <td className="px-3 py-3 text-stone-600">{l.owner_name ?? <span className="text-stone-400">Unassigned</span>}</td>}
-                        <td className="px-3 py-3 text-stone-600">{l.source ?? "—"}</td>
+                        <td className="whitespace-nowrap px-3 py-3 text-right font-semibold tabular-nums text-stone-700">{inr(l.deal_value)}</td>
+                        {isManager && <td className="whitespace-nowrap px-3 py-3 text-stone-600">{l.owner_name ?? <span className="text-stone-400">Unassigned</span>}</td>}
+                        <td className="whitespace-nowrap px-3 py-3 text-stone-600">{l.source ?? "—"}</td>
                         <td className={cn("px-3 py-3 whitespace-nowrap", overdue ? "font-semibold text-rose-600" : "text-stone-600")}>
                           {l.next_followup_at ? dateTime(l.next_followup_at) : <span className="text-stone-400">—</span>}
                         </td>

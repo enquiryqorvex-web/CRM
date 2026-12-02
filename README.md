@@ -18,9 +18,12 @@ Product analysis, feature plan and roadmap: [docs/PRODUCT_PLAN.md](docs/PRODUCT_
 | **Excel import** | Auto-detects columns ("Customer Name", "Mobile No", "Location"…), normalises numbers, skips duplicates, round-robin assigns to reps |
 | **AI Call Intelligence** | Upload a call recording (or paste a transcript). Local Whisper transcribes it (Tamil/English/Tanglish), Gemini extracts summary, requirement, budget, timeline, competitors, objections with better replies, a call scorecard, and a WhatsApp follow-up draft in the customer's language. The rep ticks the suggested CRM changes (stage, budget, deal value, follow-up) and applies them in one click |
 | **Lead Research** | Data health scan: duplicates (same phone / email / name + city) with one-click merge (manager), bad contacts, leads not contacted, missing requirement/budget, unassigned. **AI lead brief** on every lead: needs, buying signals, risks, pitch, questions to ask, fit score, plus optional company-website research (private/internal addresses are blocked) |
+| **Live Call Coach** | Phone on speaker next to the laptop: the CRM listens during the call, shows a live transcript, and warns the rep the moment the lead starts slipping (price worry, competitor, "yosichu solren", family decision…) with a loss-risk meter, what to say now and what to ask next. Instant playbook tips appear in seconds; AI coaching refreshes every ~12 s. End the call and it is saved for the full Call Intelligence analysis. In the Call Queue and on every lead |
 | **Sales Copilot** | Type what the customer said and get 3 honest replies (empathise / value / question) in Tanglish, Tamil, English or Hinglish, plus the next question and what to avoid. A built-in objection playbook works instantly without AI. Also embedded in the Call Queue |
 | **Lost Deal AI** | Lost deals by reason, stage, source and rep, a 6-month trend, competitors and objections heard on calls, AI root-cause analysis with actions, and a win-back list with one-click reopen. Only totals go to the AI, never names or phone numbers |
 | **Daily Report** | Per-rep and team numbers for any day (calls, connect rate, talk time, new leads, wins, follow-ups, AI call scores), an AI summary, **Copy for WhatsApp**, and Print / Save as PDF |
+| **Sign-up** | "Create organisation" on the login page: any company can open its own private workspace and becomes its admin |
+| **Owner portal** (`/owner`) | For the Qorvex platform owner: all companies with users/leads/credits, create a company with its admin login, suspend/re-activate, wallet credits add/deduct with full history, add users to any company, change roles, reset passwords, deactivate users |
 | **Team & roles** | Admin / manager / rep. Reps only see their own leads; every row is scoped to the organisation (multi-tenant) |
 
 ## Tech stack
@@ -34,6 +37,24 @@ Product analysis, feature plan and roadmap: [docs/PRODUCT_PLAN.md](docs/PRODUCT_
 ## Run it locally
 
 Prerequisites: **Python 3.12+** and **Node.js 20+**.
+
+### Going live with real data
+
+```powershell
+cd backend
+.\.venv\Scripts\activate
+python -m app.setup_prod     # backs up the DB, deletes ALL demo data, creates your company + admin login
+```
+
+Then log in, add your team on the **Team** page, and upload your leads on **Import**.
+
+Owner portal login (create once; run again to reset the password):
+
+```powershell
+python -m app.create_owner --email you@example.com --name "Your Name"   # password goes to backend/OWNER_LOGIN.txt
+```
+
+Open http://localhost:5173/owner and sign in. Delete `OWNER_LOGIN.txt` after saving the password.
 
 ### 1. Backend (API on http://localhost:8000)
 

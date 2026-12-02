@@ -22,6 +22,10 @@ const Leads = lazy(() => import("@/pages/Leads"));
 const Pipeline = lazy(() => import("@/pages/Pipeline"));
 const Queue = lazy(() => import("@/pages/Queue"));
 const Team = lazy(() => import("@/pages/Team"));
+const Signup = lazy(() => import("@/pages/Signup"));
+const Landing = lazy(() => import("@/pages/Landing"));
+const OwnerLogin = lazy(() => import("@/pages/owner/OwnerLogin"));
+const OwnerPortal = lazy(() => import("@/pages/owner/OwnerPortal"));
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 15_000, refetchOnWindowFocus: true, retry: 1 } },
@@ -30,7 +34,8 @@ const queryClient = new QueryClient({
 function RequireAuth({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
   if (loading) return <PageLoader />;
-  return user ? children : <Navigate to="/login" replace />;
+  // Visitors who aren't signed in see the public landing page first.
+  return user ? children : <Navigate to="/welcome" replace />;
 }
 
 createRoot(document.getElementById("root")!).render(
@@ -40,7 +45,11 @@ createRoot(document.getElementById("root")!).render(
         <AuthProvider>
           <Suspense fallback={<PageLoader />}>
           <Routes>
+            <Route path="/welcome" element={<Landing />} />
             <Route path="/login" element={<Login />} />
+            <Route path="/signup" element={<Signup />} />
+            <Route path="/owner/login" element={<OwnerLogin />} />
+            <Route path="/owner" element={<OwnerPortal />} />
             <Route
               element={
                 <RequireAuth>

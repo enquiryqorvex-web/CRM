@@ -158,7 +158,7 @@ export default function DashboardPage() {
 
       <div className="grid gap-6 xl:grid-cols-3">
         {/* Calls trend */}
-        <div className="card p-5 xl:col-span-2">
+        <div className="card min-w-0 p-5 xl:col-span-2">
           <CardTitle
             title="Calling activity"
             hint={`Last ${data.calls_trend.length} days`}
@@ -173,7 +173,7 @@ export default function DashboardPage() {
               </div>
             }
           />
-          <div className="h-64">
+          <div className="h-64 w-full min-w-0">
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={data.calls_trend} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
                 <defs>
@@ -194,7 +194,7 @@ export default function DashboardPage() {
         </div>
 
         {/* Funnel */}
-        <div className="card p-5">
+        <div className="card min-w-0 p-5">
           <CardTitle title="Pipeline funnel" hint="Leads by stage" action={<Link to="/pipeline" className="text-xs font-semibold text-brand-600 hover:underline">Open board</Link>} />
           <div className="space-y-3">
             {funnelOpen.map((f) => (
@@ -216,7 +216,7 @@ export default function DashboardPage() {
 
       <div className="grid gap-6 lg:grid-cols-2 xl:grid-cols-3">
         {/* Hot leads */}
-        <div className="card p-5">
+        <div className="card min-w-0 p-5">
           <CardTitle title="Hottest leads right now" hint="Highest priority score" action={<Flame className="size-4 text-rose-500" />} />
           <div className="-mx-2">
             {data.hot_leads.map((l) => (
@@ -226,7 +226,7 @@ export default function DashboardPage() {
         </div>
 
         {/* Going cold */}
-        <div className="card p-5">
+        <div className="card min-w-0 p-5">
           <CardTitle title="Going cold" hint="Interested leads with no contact in 5+ days" action={<Snowflake className="size-4 text-sky-500" />} />
           {data.going_cold.length ? (
             <div className="-mx-2">
@@ -240,7 +240,7 @@ export default function DashboardPage() {
         </div>
 
         {/* Lost reasons */}
-        <div className="card p-5 lg:col-span-2 xl:col-span-1">
+        <div className="card min-w-0 p-5 lg:col-span-2 xl:col-span-1">
           <CardTitle title="Why deals are lost" hint={`${lostTotal} lost leads · AI analysis coming in Phase 4`} action={<Target className="size-4 text-stone-400" />} />
           <div className="space-y-3">
             {data.lost_reasons.map((r) => (

@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { AlarmClock, ArrowRight, CalendarClock, ExternalLink, PartyPopper, PhoneCall, SkipForward, Sparkles, Zap } from "lucide-react";
 import { LeadContactBar } from "@/components/LeadContactBar";
 import { CopilotBox } from "@/components/CopilotBox";
+import { LiveCallCoach } from "@/components/LiveCallCoach";
 import { LogCallPanel } from "@/components/LogCallPanel";
 import { Avatar, EmptyState, PageHeader, PageLoader, ScoreBadge, StagePill } from "@/components/ui";
 import type { QueueItem } from "@/lib/api";
@@ -184,6 +185,8 @@ export default function QueuePage() {
                   )}
                 </dl>
               </div>
+
+              <LiveCallCoach lead={current.lead} compact />
 
               <div className="card p-6">
                 <h3 className="mb-4 text-sm font-bold text-stone-900">Last conversations</h3>

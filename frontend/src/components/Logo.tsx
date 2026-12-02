@@ -16,7 +16,7 @@ export function LogoMark({ className }: { className?: string }) {
 }
 
 /** The "O" in QORVEX is a power button: an open ring with a jade bar. */
-function PowerO() {
+export function PowerO() {
   return (
     // Tight viewBox so the ring's outer edge equals the cap height; sits on the baseline like a letter.
     <svg viewBox="1.9 1.9 20.2 20.2" className="mr-[0.28em] inline-block h-[0.72em] w-[0.72em] self-baseline" aria-hidden="true">

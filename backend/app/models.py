@@ -53,6 +53,10 @@ class Organization(Base):
     name: Mapped[str] = mapped_column(String(200))
     industry: Mapped[str | None] = mapped_column(String(100))
     timezone: Mapped[str] = mapped_column(String(64), default="Asia/Kolkata")
+    # Suspended companies can't log in. Wallet is placeholder credits for now (manual top-ups by the owner).
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    wallet_balance: Mapped[float] = mapped_column(Float, default=0, server_default="0")
+    signup_source: Mapped[str] = mapped_column(String(20), default="owner", server_default="owner")  # owner | self
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 
@@ -192,3 +196,32 @@ class Task(Base):
 
     lead: Mapped[Lead | None] = relationship()
     assignee: Mapped[User] = relationship()
+
+
+class PlatformOwner(Base):
+    """Qorvex platform owner (you): manages all companies from the owner portal. Not a CRM user."""
+
+    __tablename__ = "platform_owners"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(120))
+    email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
+    password_hash: Mapped[str] = mapped_column(String(255))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class WalletTxn(Base):
+    """Every wallet change, so the balance is always explainable."""
+
+    __tablename__ = "wallet_txns"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    amount: Mapped[float] = mapped_column(Float)  # + credit, - debit
+    balance_after: Mapped[float] = mapped_column(Float)
+    reason: Mapped[str] = mapped_column(String(300))
+    owner_id: Mapped[int | None] = mapped_column(ForeignKey("platform_owners.id"))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
+
+    owner: Mapped[PlatformOwner | None] = relationship()

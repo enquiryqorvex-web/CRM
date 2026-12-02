@@ -43,6 +43,11 @@ class Settings(BaseSettings):
     whisper_initial_prompt: str = "Sales call between an Indian sales executive and a customer, in Tamil and English."
     whisper_models_dir: str = str(BACKEND_DIR / "models")
 
+    # ---------------- Live Call Coach ----------------
+    # gemini: fast (~2 s per clip) and good with Tamil/Tanglish; audio clips are sent to Google.
+    # local_whisper: stays on your server, but needs a GPU to keep up live (CPU is 3-20x slower than real time).
+    live_stt_provider: Literal["gemini", "local_whisper"] = "gemini"
+
     # ---------------- Uploads ----------------
     upload_dir: str = str(BACKEND_DIR / "uploads")
     max_upload_mb: int = 60
