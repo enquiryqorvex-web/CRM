@@ -119,6 +119,25 @@ class CopilotAnswer(BaseModel):
     next_step: str = Field(description="The concrete next step to propose on this call.")
 
 
+# ---------------------------------------------------------------- Live Call Coach
+class RiskSignal(BaseModel):
+    type: Literal["price", "competitor", "delay", "trust", "not_interested", "decision_maker", "location", "loan", "other"]
+    evidence: str = Field(description="Short quote or paraphrase of what the customer said, from the transcript.")
+
+
+class LiveCoach(BaseModel):
+    risk_level: Literal["low", "medium", "high"] = Field(description="How likely the lead is to be lost if the call continues as it is now.")
+    risk_score: int = Field(description="0-100 chance of losing this lead based on the conversation so far.")
+    customer_mood: Literal["positive", "neutral", "hesitant", "negative"]
+    headline: str = Field(description="One short English line for the rep, e.g. 'Price worry: give the breakup, don't discount'.")
+    signals: list[RiskSignal] = Field(description="Up to 3 loss signals heard most recently. Empty if none.")
+    say_now: str = Field(description="What the rep should say next, 1-2 short spoken sentences, in the requested language.")
+    say_now_english: str = Field(description="Same line in simple English.")
+    ask_next: str = Field(description="One question to ask next, in the requested language.")
+    avoid: list[str] = Field(description="Up to 2 things NOT to say right now.")
+    still_missing: list[str] = Field(description="Up to 3 of: requirement, budget, timeline, decision maker, next step, still not known.")
+
+
 # ---------------------------------------------------------------- Lost Deal AI
 class RootCause(BaseModel):
     cause: str

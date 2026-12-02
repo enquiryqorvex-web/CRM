@@ -56,7 +56,7 @@ export interface User {
   is_active: boolean;
 }
 export interface Me extends User {
-  org: { id: number; name: string; industry: string | null; timezone: string };
+  org: { id: number; name: string; industry: string | null; timezone: string; wallet_balance: number };
 }
 
 export interface Lead {

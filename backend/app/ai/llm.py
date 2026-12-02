@@ -124,6 +124,39 @@ class GeminiProvider:
         raise AIError(f"All configured Gemini models are busy right now ({', '.join(self.models)}). Please retry in a minute.") from last
 
 
+    def transcribe_audio(self, *, data: bytes, mime_type: str, instructions: str) -> str:
+        """Plain-text transcription of a short audio clip, with the same busy-model fallback."""
+        from google.genai import errors
+
+        types = self._types
+        config = types.GenerateContentConfig(
+            temperature=0,
+            max_output_tokens=1024,
+            thinking_config=types.ThinkingConfig(thinking_level=types.ThinkingLevel.LOW),
+        )
+        last: AIError | None = None
+        for model in self.models:
+            try:
+                resp = self._client.models.generate_content(
+                    model=model, contents=[types.Part.from_bytes(data=data, mime_type=mime_type), instructions], config=config
+                )
+                self.model = model
+                return (resp.text or "").strip() if resp.candidates else ""
+            except errors.ClientError as e:
+                code = getattr(e, "code", None)
+                msg = str(getattr(e, "message", "") or e)
+                if code in (401, 403) or "api key" in msg.lower():
+                    raise AIError("Gemini API key is invalid or not allowed. Check GEMINI_API_KEY in backend/.env.", retryable=False) from e
+                if code not in (404, 429):
+                    raise AIError(f"Gemini could not read this audio ({code}): {msg[:200]}", retryable=False) from e
+                last = AIError("Gemini rate limit / free-tier quota reached.", busy=True)
+            except Exception:  # 5xx, network, timeout
+                last = AIError("Gemini is busy right now.", busy=True)
+            log.warning("Gemini model %s could not transcribe (%s); trying next model", model, last.message)
+        assert last is not None
+        raise AIError("Live transcription is busy (Gemini free-tier limit). It will resume in a few seconds.", busy=True) from last
+
+
 class _SchemaRejected(Exception):
     pass
 

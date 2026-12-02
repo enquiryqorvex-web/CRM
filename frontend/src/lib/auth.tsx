@@ -6,8 +6,18 @@ interface AuthState {
   user: Me | null;
   loading: boolean;
   login: (email: string, password: string) => Promise<void>;
+  signup: (input: SignupInput) => Promise<void>;
   logout: () => void;
   isManager: boolean;
+}
+
+export interface SignupInput {
+  org_name: string;
+  industry: string | null;
+  name: string;
+  email: string;
+  phone: string | null;
+  password: string;
 }
 
 const AuthContext = createContext<AuthState | null>(null);
@@ -35,8 +45,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .finally(() => setLoading(false));
   }, []);
 
-  const login = useCallback(async (email: string, password: string) => {
-    const r = await api.post<{ access_token: string; user: Me }>("/api/auth/login", { email, password });
+  const startSession = useCallback((r: { data: { access_token: string; user: Me } }) => {
     try {
       localStorage.setItem(TOKEN_KEY, r.data.access_token);
     } catch {
@@ -45,6 +54,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     qc.clear();
     setUser(r.data.user);
   }, [qc]);
+
+  const login = useCallback(
+    async (email: string, password: string) => startSession(await api.post("/api/auth/login", { email, password })),
+    [startSession],
+  );
+
+  const signup = useCallback(async (input: SignupInput) => startSession(await api.post("/api/auth/signup", input)), [startSession]);
 
   const logout = useCallback(() => {
     try {
@@ -58,7 +74,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   return (
     <AuthContext.Provider
-      value={{ user, loading, login, logout, isManager: user?.role === "admin" || user?.role === "manager" }}
+      value={{ user, loading, login, signup, logout, isManager: user?.role === "admin" || user?.role === "manager" }}
     >
       {children}
     </AuthContext.Provider>

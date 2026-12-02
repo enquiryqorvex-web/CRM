@@ -6,9 +6,9 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.ai.pipeline import recover_interrupted
-from app.api import auth, calls, copilot, insights, leads, reports, research, tasks
+from app.api import auth, calls, copilot, insights, leads, live, owner, reports, research, tasks
 from app.core.config import get_settings
-from app.core.database import Base, engine
+from app.core.database import Base, add_missing_columns, engine
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 
@@ -17,6 +17,8 @@ logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(messag
 async def lifespan(_: FastAPI):
     # Dev convenience. Production schema changes go through Alembic migrations (Phase 6).
     Base.metadata.create_all(engine)
+    if added := add_missing_columns():
+        logging.getLogger("qorvex").warning("Database upgraded, added columns: %s", ", ".join(added))
     Path(get_settings().upload_dir).mkdir(parents=True, exist_ok=True)
     if n := recover_interrupted():
         logging.getLogger("qorvex").warning("Marked %d interrupted call analyses as failed", n)
@@ -33,7 +35,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-for r in (auth.router, leads.router, tasks.router, insights.router, calls.router, research.router, copilot.router, reports.router):
+for r in (auth.router, leads.router, tasks.router, insights.router, calls.router, research.router, copilot.router, reports.router, live.router, owner.router):
     app.include_router(r)
 
 

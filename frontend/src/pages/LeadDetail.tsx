@@ -18,6 +18,7 @@ import { toast } from "sonner";
 import { LeadContactBar } from "@/components/LeadContactBar";
 import { LogCallPanel } from "@/components/LogCallPanel";
 import { CallIntelligence } from "@/components/CallIntelligence";
+import { LiveCallCoach } from "@/components/LiveCallCoach";
 import { LeadBriefCard } from "@/components/LeadBriefCard";
 import { Avatar, Modal, PageLoader, ScoreBadge, Spinner, StagePill } from "@/components/ui";
 import { api, errorMessage, type Activity, type Lead, type Stage } from "@/lib/api";
@@ -56,7 +57,8 @@ function StageStepper({ lead }: { lead: Lead }) {
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
-        <div className="flex flex-1 overflow-x-auto rounded-xl bg-stone-100 p-1">
+        {/* Phones: all six stages visible as a 3x2 grid instead of a hidden sideways scroll. */}
+        <div className="grid w-full grid-cols-3 gap-0.5 rounded-xl bg-stone-100 p-1 md:flex md:w-auto md:min-w-0 md:flex-1 md:overflow-x-auto">
           {flow.map((s, i) => {
             const done = lead.stage !== "lost" && i <= idx;
             return (
@@ -64,8 +66,9 @@ function StageStepper({ lead }: { lead: Lead }) {
                 key={s.key}
                 disabled={update.isPending}
                 onClick={() => s.key !== lead.stage && move(s.key)}
+                title={s.label}
                 className={cn(
-                  "flex-1 whitespace-nowrap rounded-lg px-3 py-2 text-xs font-semibold transition",
+                  "truncate whitespace-nowrap rounded-lg px-2 py-2 text-xs font-semibold transition md:flex-1 md:px-3",
                   s.key === lead.stage
                     ? s.key === "won"
                       ? "bg-emerald-600 text-white shadow-sm"
@@ -83,7 +86,7 @@ function StageStepper({ lead }: { lead: Lead }) {
         </div>
         <button
           onClick={() => (lead.stage === "lost" ? move("contacted") : setLostOpen(true))}
-          className={cn("btn px-3 py-2 text-xs", lead.stage === "lost" ? "bg-rose-600 text-white" : "border border-rose-200 bg-white text-rose-600 hover:bg-rose-50")}
+          className={cn("btn w-full px-3 py-2 text-xs md:w-auto", lead.stage === "lost" ? "bg-rose-600 text-white" : "border border-rose-200 bg-white text-rose-600 hover:bg-rose-50")}
         >
           {lead.stage === "lost" ? "Lost · Reopen" : "Mark lost"}
         </button>
@@ -286,10 +289,10 @@ export default function LeadDetailPage() {
                 <span key={t} className="rounded-full bg-rose-50 px-2 py-0.5 text-xs font-semibold text-rose-600">#{t}</span>
               ))}
             </div>
-            <p className="mt-1 text-sm text-stone-500">
-              <span className="font-semibold text-stone-700 tabular-nums">{phoneDisplay(l.phone)}</span>
-              {l.email && ` · ${l.email}`}
-              {l.city && ` · ${l.city}`}
+            <p className="mt-1 flex flex-wrap gap-x-2 text-sm text-stone-500">
+              <span className="whitespace-nowrap font-semibold text-stone-700 tabular-nums">{phoneDisplay(l.phone)}</span>
+              {l.email && <span className="min-w-0 break-all">· {l.email}</span>}
+              {l.city && <span className="whitespace-nowrap">· {l.city}</span>}
             </p>
             <p className="mt-0.5 text-xs text-stone-400">
               Added {relTime(l.created_at)} via {l.source ?? "unknown"}
@@ -312,6 +315,8 @@ export default function LeadDetailPage() {
           <StageStepper lead={l} />
         </div>
       </div>
+
+      <LiveCallCoach lead={l} />
 
       <CallIntelligence lead={l} />
 

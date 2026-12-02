@@ -20,6 +20,8 @@ def get_current_user(
     user = db.get(User, user_id) if user_id else None
     if not user or not user.is_active:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
+    if not user.org.is_active:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Your company account is suspended. Contact Qorvex support.")
     return user
 
 

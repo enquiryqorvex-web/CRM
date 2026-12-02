@@ -47,3 +47,30 @@ def get_db() -> Iterator[Session]:
         yield db
     finally:
         db.close()
+
+
+def add_missing_columns() -> list[str]:
+    """Tiny forward-only migration: add model columns that an older database doesn't have yet.
+
+    Only adds columns (never drops/changes), and only ones that are nullable or have a server default,
+    so it's safe on existing data. Works on SQLite and PostgreSQL. Use Alembic for anything bigger.
+    """
+    from sqlalchemy import inspect, text
+
+    insp = inspect(engine)
+    existing_tables = set(insp.get_table_names())
+    added: list[str] = []
+    with engine.begin() as conn:
+        for table in Base.metadata.sorted_tables:
+            if table.name not in existing_tables:
+                continue  # create_all makes new tables
+            have = {c["name"] for c in insp.get_columns(table.name)}
+            for col in table.columns:
+                if col.name in have or not (col.nullable or col.server_default is not None):
+                    continue
+                ddl = f'ALTER TABLE {table.name} ADD COLUMN {col.name} {col.type.compile(engine.dialect)}'
+                if col.server_default is not None:
+                    ddl += f" DEFAULT '{col.server_default.arg}'"
+                conn.execute(text(ddl))
+                added.append(f"{table.name}.{col.name}")
+    return added

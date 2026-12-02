@@ -29,6 +29,7 @@ class OrgOut(ORM):
     name: str
     industry: str | None
     timezone: str
+    wallet_balance: float = 0
 
 
 class MeOut(UserOut):
@@ -39,6 +40,15 @@ class TokenOut(BaseModel):
     access_token: str
     token_type: str = "bearer"
     user: MeOut
+
+
+class SignupIn(BaseModel):
+    org_name: str = Field(min_length=2, max_length=200)
+    industry: str | None = Field(None, max_length=100)
+    name: str = Field(min_length=1, max_length=120)
+    email: EmailStr
+    phone: str | None = Field(None, max_length=20)
+    password: str = Field(min_length=8, max_length=128)
 
 
 class UserCreate(BaseModel):
