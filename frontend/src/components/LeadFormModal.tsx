@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { errorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useCreateLead, useSources, useUsers } from "@/lib/queries";
+import { CustomFieldInputs } from "./CustomFields";
 import { Modal, Spinner } from "./ui";
 
 const DEFAULT_SOURCES = ["Facebook Ads", "Google Ads", "Website", "Walk-in", "Referral", "99acres", "MagicBricks", "Housing.com"];
@@ -15,6 +16,7 @@ export function LeadFormModal({ open, onClose }: { open: boolean; onClose: () =>
   const create = useCreateLead();
   const navigate = useNavigate();
   const [f, setF] = useState({ name: "", phone: "", email: "", company: "", city: "", source: "", requirement: "", budget: "", deal_value: "", owner_id: "" });
+  const [custom, setCustom] = useState<Record<string, string>>({});
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF((s) => ({ ...s, [k]: e.target.value }));
 
   const allSources = [...new Set([...(sources.data ?? []), ...DEFAULT_SOURCES])];
@@ -33,9 +35,11 @@ export function LeadFormModal({ open, onClose }: { open: boolean; onClose: () =>
         budget: f.budget.trim() || null,
         deal_value: f.deal_value ? parseFloat(f.deal_value) * 100000 : 0,
         owner_id: f.owner_id ? Number(f.owner_id) : isManager ? null : user?.id,
+        custom_fields: custom,
       });
       toast.success("Lead created", { description: lead.name });
       setF({ name: "", phone: "", email: "", company: "", city: "", source: "", requirement: "", budget: "", deal_value: "", owner_id: "" });
+      setCustom({});
       onClose();
       navigate(`/leads/${lead.id}`);
     } catch (err) {
@@ -83,6 +87,7 @@ export function LeadFormModal({ open, onClose }: { open: boolean; onClose: () =>
           <label className="label" htmlFor="lf-value">Expected deal value (₹ Lakhs)</label>
           <input id="lf-value" className="input" inputMode="decimal" value={f.deal_value} onChange={(e) => setF((s) => ({ ...s, deal_value: e.target.value.replace(/[^\d.]/g, "") }))} placeholder="68" />
         </div>
+        <CustomFieldInputs idPrefix="lf" values={custom} onChange={setCustom} />
         {isManager && (
           <div className="sm:col-span-2">
             <label className="label" htmlFor="lf-owner">Assign to</label>

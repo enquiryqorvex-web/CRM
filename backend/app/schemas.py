@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
@@ -24,12 +25,20 @@ class UserOut(ORM):
     is_active: bool
 
 
+class LeadFieldDef(BaseModel):
+    key: str = Field(min_length=1, max_length=40, pattern=r"^[a-z0-9_]+$")
+    label: str = Field(min_length=1, max_length=60)
+    type: Literal["text", "number", "date", "select"] = "text"
+    options: list[str] = []
+
+
 class OrgOut(ORM):
     id: int
     name: str
     industry: str | None
     timezone: str
     wallet_balance: float = 0
+    lead_field_defs: list[LeadFieldDef] = []
 
 
 class MeOut(UserOut):
@@ -71,6 +80,7 @@ class LeadBase(BaseModel):
     requirement: str | None = None
     budget: str | None = None
     tags: list[str] = []
+    custom_fields: dict[str, str | None] = {}
 
 
 class LeadCreate(LeadBase):
@@ -90,6 +100,7 @@ class LeadUpdate(BaseModel):
     requirement: str | None = None
     budget: str | None = None
     tags: list[str] | None = None
+    custom_fields: dict[str, str | None] | None = None
     owner_id: int | None = None
     stage: Stage | None = None
     lost_reason: str | None = None
@@ -111,6 +122,7 @@ class LeadOut(ORM):
     budget: str | None
     lost_reason: str | None
     tags: list[str]
+    custom_fields: dict[str, str | None] | None = None
     owner_id: int | None
     owner_name: str | None = None
     next_followup_at: datetime | None
@@ -190,4 +202,5 @@ class ImportResult(BaseModel):
     duplicates: int
     invalid: int
     column_mapping: dict[str, str]
+    custom_columns: list[str] = []
     errors: list[str]

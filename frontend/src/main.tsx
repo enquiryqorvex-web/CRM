@@ -18,6 +18,7 @@ const Dashboard = lazy(() => import("@/pages/Dashboard"));
 const Followups = lazy(() => import("@/pages/Followups"));
 const Import = lazy(() => import("@/pages/Import"));
 const LeadDetail = lazy(() => import("@/pages/LeadDetail"));
+const LeadFields = lazy(() => import("@/pages/LeadFields"));
 const Leads = lazy(() => import("@/pages/Leads"));
 const Pipeline = lazy(() => import("@/pages/Pipeline"));
 const Queue = lazy(() => import("@/pages/Queue"));
@@ -70,6 +71,7 @@ createRoot(document.getElementById("root")!).render(
               <Route path="daily-report" element={<DailyReport />} />
               <Route path="import" element={<Import />} />
               <Route path="team" element={<Team />} />
+              <Route path="settings/lead-fields" element={<LeadFields />} />
             </Route>
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>

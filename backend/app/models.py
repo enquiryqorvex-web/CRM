@@ -57,6 +57,14 @@ class Organization(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
     wallet_balance: Mapped[float] = mapped_column(Float, default=0, server_default="0")
     signup_source: Mapped[str] = mapped_column(String(20), default="owner", server_default="owner")  # owner | self
+    # Extra lead details this business captures ([{key, label, type, options}]). None = industry preset.
+    lead_fields: Mapped[list | None] = mapped_column(JSON, nullable=True)
+
+    @property
+    def lead_field_defs(self) -> list[dict]:
+        from app.lead_fields import fields_for
+
+        return fields_for(self)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 
@@ -97,6 +105,7 @@ class Lead(Base):
     budget: Mapped[str | None] = mapped_column(String(100))
     lost_reason: Mapped[str | None] = mapped_column(String(200))
     tags: Mapped[list[str]] = mapped_column(JSON, default=list)
+    custom_fields: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # {field key: value}
 
     next_followup_at: Mapped[datetime | None] = mapped_column(UTCDateTime, index=True)
     last_contacted_at: Mapped[datetime | None] = mapped_column(UTCDateTime)

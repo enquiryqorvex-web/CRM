@@ -16,6 +16,7 @@ import {
   TrendingDown,
   Upload,
   Users,
+  SlidersHorizontal,
   UsersRound,
   X,
 } from "lucide-react";
@@ -66,6 +67,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         <NavItem to="/followups" icon={CalendarCheck2} label="Follow-ups" />
         <NavItem to="/import" icon={Upload} label="Import leads" />
         {isManager && <NavItem to="/team" icon={UsersRound} label="Team" />}
+        {isManager && <NavItem to="/settings/lead-fields" icon={SlidersHorizontal} label="Lead fields" />}
       </div>
       <div className="space-y-1">
         <p className="flex items-center gap-1.5 px-3 pb-1 text-[11px] font-bold uppercase tracking-wider text-stone-500">

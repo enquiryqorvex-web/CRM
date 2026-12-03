@@ -56,7 +56,21 @@ export interface User {
   is_active: boolean;
 }
 export interface Me extends User {
-  org: { id: number; name: string; industry: string | null; timezone: string; wallet_balance: number };
+  org: { id: number; name: string; industry: string | null; timezone: string; wallet_balance: number; lead_field_defs: LeadFieldDef[] };
+}
+
+/** An extra lead detail a business captures (Property Type, Course, Vehicle Model…). */
+export interface LeadFieldDef {
+  key: string;
+  label: string;
+  type: "text" | "number" | "date" | "select";
+  options: string[];
+}
+export interface LeadFieldsSettings {
+  industry: string | null;
+  is_custom: boolean;
+  fields: LeadFieldDef[];
+  presets: Record<string, LeadFieldDef[]>;
 }
 
 export interface Lead {
@@ -74,6 +88,7 @@ export interface Lead {
   budget: string | null;
   lost_reason: string | null;
   tags: string[];
+  custom_fields: Record<string, string> | null;
   owner_id: number | null;
   owner_name: string | null;
   next_followup_at: string | null;
@@ -124,6 +139,7 @@ export interface ImportResult {
   duplicates: number;
   invalid: number;
   column_mapping: Record<string, string>;
+  custom_columns: string[];
   errors: string[];
 }
 
@@ -370,4 +386,17 @@ export interface DailyReport {
   people: DailyRow[];
   total: Omit<DailyRow, "user_id" | "name"> & { connect_rate: number };
   summary: AIReportOut<DailySummary> | null;
+}
+
+/** Download the ready-to-fill Excel sheet for lead import (auth header needed, so not a plain link). */
+export async function downloadLeadTemplate() {
+  const r = await api.get<Blob>("/api/leads/import/template", { responseType: "blob" });
+  const url = URL.createObjectURL(r.data);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "qorvex-leads-sample.xlsx";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

@@ -17,6 +17,7 @@ from app.ai.stt import transcribe
 from app.core.database import SessionLocal, utcnow
 from app.models import CallAnalysis, CallStatus, Lead, Organization
 from app.services import org_tz
+from app.lead_fields import lead_details
 
 log = logging.getLogger("qorvex.ai")
 
@@ -55,7 +56,9 @@ def build_prompt(lead: Lead, transcript: str, now_local: datetime) -> str:
         f"Known budget: {lead.budget or 'unknown'}",
         f"City: {lead.city or 'unknown'}",
         f"Lead source: {lead.source or 'unknown'}",
+        lead_details(lead),
     ]
+    ctx = [c for c in ctx if c]
     return (
         "<crm_context>\n" + "\n".join(ctx) + "\n</crm_context>\n\n"
         "<call_transcript>\n" + transcript[:MAX_TRANSCRIPT_CHARS] + "\n</call_transcript>\n\n"

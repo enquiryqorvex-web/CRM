@@ -27,6 +27,7 @@ import { LOST_REASONS, OUTCOME_LABEL, STAGES } from "@/lib/constants";
 import { cn, dateTime, duration, inr, phoneDisplay, relTime } from "@/lib/format";
 import { useActivities, useLead, useUpdateLead, useUsers } from "@/lib/queries";
 import { useQueryClient } from "@tanstack/react-query";
+import { CustomFieldInputs, CustomFieldList } from "@/components/CustomFields";
 
 const ACT_ICON = { call: Phone, note: StickyNote, whatsapp: MessageCircle, email: Mail, stage_change: RefreshCw, system: Clock };
 const ACT_TONE = {
@@ -135,6 +136,7 @@ function EditLeadModal({ lead, open, onClose }: { lead: Lead; open: boolean; onC
     budget: lead.budget ?? "",
     deal_value: lead.deal_value ? String(lead.deal_value / 100000) : "",
   });
+  const [custom, setCustom] = useState<Record<string, string>>(lead.custom_fields ?? {});
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF((s) => ({ ...s, [k]: e.target.value }));
 
   async function submit(e: FormEvent) {
@@ -151,6 +153,7 @@ function EditLeadModal({ lead, open, onClose }: { lead: Lead; open: boolean; onC
         requirement: f.requirement.trim() || null,
         budget: f.budget.trim() || null,
         deal_value: f.deal_value ? parseFloat(f.deal_value) * 100000 : 0,
+        custom_fields: custom,
       });
       toast.success("Lead updated");
       onClose();
@@ -182,6 +185,7 @@ function EditLeadModal({ lead, open, onClose }: { lead: Lead; open: boolean; onC
           <label className="label" htmlFor="e-req">Requirement</label>
           <textarea id="e-req" rows={2} className="input resize-none" value={f.requirement} onChange={set("requirement")} />
         </div>
+        <CustomFieldInputs idPrefix="e" values={custom} onChange={setCustom} />
         <div className="flex justify-end gap-2 sm:col-span-2">
           <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
           <button className="btn-primary" disabled={update.isPending}>
@@ -365,6 +369,13 @@ export default function LeadDetailPage() {
                 )}
               </div>
             </dl>
+          </div>
+          <div className="card p-5">
+            <h3 className="mb-4 flex items-center justify-between text-sm font-bold text-stone-900">
+              Business details
+              <button className="text-xs font-semibold text-brand-700 hover:underline" onClick={() => setEditing(true)}>Edit</button>
+            </h3>
+            <CustomFieldList values={l.custom_fields} />
           </div>
           <LeadBriefCard lead={l} />
         </div>

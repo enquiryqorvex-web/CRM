@@ -27,6 +27,7 @@ from app.api.copilot import LANGUAGE_RULE
 from app.core.config import get_settings
 from app.deps import DB, CurrentUser, get_lead_or_404
 from app.models import CallAnalysis, Organization
+from app.lead_fields import lead_details
 
 router = APIRouter(prefix="/api/leads/{lead_id}/live", tags=["live-call"])
 
@@ -145,6 +146,8 @@ def live_coach(lead_id: int, body: CoachIn, db: DB, user: CurrentUser):
         f"Customer: {lead.name} | stage: {lead.stage} | city: {lead.city or 'unknown'} | source: {lead.source or 'unknown'}",
         f"Known requirement: {lead.requirement or 'unknown'} | known budget: {lead.budget or 'unknown'}",
     ]
+    if lead.custom_fields:
+        ctx.append(lead_details(lead))
     last = db.scalar(
         select(CallAnalysis)
         .where(CallAnalysis.lead_id == lead.id, CallAnalysis.insights.is_not(None))

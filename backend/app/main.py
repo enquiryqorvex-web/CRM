@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.ai.pipeline import recover_interrupted
 from app.api import auth, calls, copilot, insights, leads, live, owner, reports, research, tasks
+from app.api import settings as org_settings
 from app.core.config import get_settings
 from app.core.database import Base, add_missing_columns, engine
 
@@ -35,7 +36,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-for r in (auth.router, leads.router, tasks.router, insights.router, calls.router, research.router, copilot.router, reports.router, live.router, owner.router):
+for r in (auth.router, leads.router, tasks.router, insights.router, calls.router, research.router, copilot.router, reports.router, live.router, owner.router, org_settings.router):
     app.include_router(r)
 
 

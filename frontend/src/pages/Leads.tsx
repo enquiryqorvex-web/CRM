@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
-import { ChevronLeft, ChevronRight, Search, Upload, Users } from "lucide-react";
+import { ChevronLeft, ChevronRight, FileSpreadsheet, Search, Upload, Users } from "lucide-react";
+import { toast } from "sonner";
+import { downloadLeadTemplate, errorMessage } from "@/lib/api";
 import { Avatar, EmptyState, PageHeader, ScoreBadge, Spinner, StagePill } from "@/components/ui";
 import type { Stage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -70,9 +72,18 @@ export default function LeadsPage() {
         title="Leads"
         subtitle={data ? `${data.total.toLocaleString("en-IN")} leads${isManager ? " across the team" : " assigned to you"}` : " "}
         actions={
-          <Link to="/import" className="btn-outline">
-            <Upload className="size-4" /> Import Excel
-          </Link>
+          <>
+            <button
+              className="btn-outline"
+              title="Download a sample Excel sheet with the right columns"
+              onClick={() => downloadLeadTemplate().catch((e) => toast.error(errorMessage(e, "Download failed")))}
+            >
+              <FileSpreadsheet className="size-4 text-brand-600" /> Sample Excel
+            </button>
+            <Link to="/import" className="btn-outline">
+              <Upload className="size-4" /> Import Excel
+            </Link>
+          </>
         }
       />
 

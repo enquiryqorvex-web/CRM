@@ -17,6 +17,8 @@ import {
   type LostDeals,
   type Dashboard,
   type Lead,
+  type LeadFieldDef,
+  type LeadFieldsSettings,
   type LeadPage,
   type LogActivityInput,
   type QueueItem,
@@ -247,5 +249,22 @@ export function useGenerateDailySummary(date: string, userId: number | null) {
     mutationFn: async () =>
       (await api.post<AIReportOut<DailySummary>>("/api/reports/daily/summary", null, { params: { date, user_id: userId ?? undefined } })).data,
     onSuccess: () => qc.invalidateQueries({ queryKey: ["daily", date, userId] }),
+  });
+}
+
+export function useLeadFields() {
+  return useQuery({
+    queryKey: ["lead-fields"],
+    queryFn: async () => (await api.get<LeadFieldsSettings>("/api/settings/lead-fields")).data,
+    staleTime: 60_000,
+  });
+}
+
+export function useSaveLeadFields() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (fields: LeadFieldDef[] | null) =>
+      (fields ? await api.put<LeadFieldsSettings>("/api/settings/lead-fields", fields) : await api.delete<LeadFieldsSettings>("/api/settings/lead-fields")).data,
+    onSuccess: (d) => qc.setQueryData(["lead-fields"], d),
   });
 }

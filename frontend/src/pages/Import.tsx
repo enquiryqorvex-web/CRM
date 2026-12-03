@@ -1,10 +1,10 @@
 import { useRef, useState } from "react";
 import { Link } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowRight, CheckCircle2, Copy, FileSpreadsheet, Sparkles, UploadCloud, XCircle } from "lucide-react";
+import { AlertTriangle, ArrowRight, CheckCircle2, Copy, Download, FileSpreadsheet, Sparkles, UploadCloud, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader, Spinner } from "@/components/ui";
-import { api, errorMessage, type ImportResult } from "@/lib/api";
+import { api, downloadLeadTemplate, errorMessage, type ImportResult } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/format";
 
@@ -63,6 +63,22 @@ export default function ImportPage() {
       <PageHeader title="Import leads" subtitle="Drop in any Excel or CSV. Qorvex finds the columns, cleans phone numbers and skips duplicates." />
 
       <div className="card space-y-6 p-6">
+        <div className="flex flex-col gap-3 rounded-xl border border-stone-200 bg-stone-50/70 p-4 sm:flex-row sm:items-center">
+          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-brand-50 text-brand-600">
+            <FileSpreadsheet className="size-5" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-semibold text-stone-800">First time? Start from our sample sheet</p>
+            <p className="text-xs text-stone-500">Standard columns plus your business's own lead fields, with 8 example leads and a "How to fill" tab.</p>
+          </div>
+          <button
+            className="btn-outline shrink-0"
+            onClick={() => downloadLeadTemplate().catch((e) => toast.error(errorMessage(e, "Download failed")))}
+          >
+            <Download className="size-4" /> Download sample Excel
+          </button>
+        </div>
+
         <div
           onDragOver={(e) => {
             e.preventDefault();
@@ -120,7 +136,8 @@ export default function ImportPage() {
           <Sparkles className="mt-0.5 size-4 shrink-0 text-brand-600" />
           <p>
             Column names like <b>Customer Name</b>, <b>Mobile No</b>, <b>Location</b> or <b>Remarks</b> are recognised automatically. Numbers are converted to{" "}
-            <b>+91</b> format, and duplicates already in your CRM are skipped.
+            <b>+91</b> format, and duplicates already in your CRM are skipped. Any other column (Course, Property Type, Vehicle Model…) is
+            kept as a business detail on the lead, so nothing in your sheet is lost.
           </p>
         </div>
       </div>
@@ -152,6 +169,19 @@ export default function ImportPage() {
                 </span>
               ))}
             </div>
+            {result.custom_columns?.length > 0 && (
+              <>
+                <p className="label mt-4">Saved as business details</p>
+                <div className="flex flex-wrap gap-2">
+                  {result.custom_columns.map((h) => (
+                    <span key={h} className="rounded-lg bg-brand-50 px-2.5 py-1 text-xs font-semibold text-brand-800">{h}</span>
+                  ))}
+                </div>
+                <p className="mt-2 text-xs text-stone-500">
+                  These show on each lead under Business details.{isManager && <> Manage them in <Link to="/settings/lead-fields" className="font-semibold text-brand-700 hover:underline">Lead fields</Link>.</>}
+                </p>
+              </>
+            )}
           </div>
           {result.errors.length > 0 && (
             <div className="mt-5 rounded-xl bg-rose-50/60 p-4">

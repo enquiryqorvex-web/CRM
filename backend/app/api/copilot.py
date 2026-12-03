@@ -10,6 +10,7 @@ from app.ai.schemas import CopilotAnswer
 from app.ai.service import COMMON_RULES, run_ai
 from app.deps import DB, CurrentUser, get_lead_or_404
 from app.models import CallAnalysis, Organization
+from app.lead_fields import lead_details
 
 router = APIRouter(prefix="/api", tags=["copilot"])
 
@@ -48,6 +49,8 @@ def copilot(body: CopilotIn, db: DB, user: CurrentUser):
             f"Customer: {lead.name} | stage: {lead.stage} | city: {lead.city or 'unknown'}",
             f"Requirement: {lead.requirement or 'unknown'} | budget: {lead.budget or 'unknown'}",
         ]
+        if lead.custom_fields:
+            ctx.append(lead_details(lead))
         last = db.scalar(
             select(CallAnalysis).where(CallAnalysis.lead_id == lead.id, CallAnalysis.insights.is_not(None))
             .order_by(CallAnalysis.created_at.desc()).limit(1)

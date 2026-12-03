@@ -15,6 +15,7 @@ from app.core.database import utcnow
 from app.deps import DB, CurrentUser, Manager, get_lead_or_404, scoped_leads
 from app.models import OPEN_STAGES, Activity, ActivityType, CallAnalysis, Lead, Organization, Task
 from app.services import compute_score, lead_out, normalize_phone
+from app.lead_fields import lead_details
 
 router = APIRouter(prefix="/api", tags=["lead-research"])
 LIST_LIMIT = 50
@@ -176,6 +177,7 @@ def _brief_prompt(db, lead: Lead, org: Organization | None, page) -> str:
         f"Stage: {lead.stage}" + (f" (lost: {lead.lost_reason})" if lead.lost_reason else ""),
         f"City: {lead.city or 'unknown'} | Source: {lead.source or 'unknown'} | Company: {lead.company or 'unknown'}",
         f"Requirement: {lead.requirement or 'unknown'}",
+        lead_details(lead) or "Other lead details: none",
         f"Budget: {lead.budget or 'unknown'} | Deal value (INR): {lead.deal_value or 0:,.0f}",
         f"Created: {lead.created_at:%d %b %Y} | Last contact: {lead.last_contacted_at:%d %b %Y}" if lead.last_contacted_at
         else f"Created: {lead.created_at:%d %b %Y} | Last contact: never",

@@ -19,6 +19,7 @@ from app.schemas import (
     LeadPage,
     LeadUpdate,
 )
+from app.lead_fields import IGNORED_COLUMNS, MAX_FIELDS, fields_for, preset_for, slug
 from app.services import activity_out, compute_score, lead_out, normalize_phone
 
 router = APIRouter(prefix="/api/leads", tags=["leads"])
@@ -136,6 +137,26 @@ def list_sources(db: DB, user: CurrentUser):
     return [r for r in rows if r]
 
 
+def _cell_text(v) -> str:
+    """Excel cell -> text: dates as YYYY-MM-DD, 5.0 as 5."""
+    if isinstance(v, datetime):
+        return v.date().isoformat() if (v.hour, v.minute, v.second) == (0, 0, 0) else v.strftime("%Y-%m-%d %H:%M")
+    if isinstance(v, float) and v.is_integer():
+        return str(int(v))
+    return str(v)
+
+
+def _clean_custom(values: dict | None) -> dict | None:
+    """Trimmed, non-empty values only; keys must look like field keys."""
+    out = {}
+    for k, v in (values or {}).items():
+        k = slug(k)
+        v = str(v).strip()[:1000] if v is not None else ""
+        if v:
+            out[k] = v
+    return out or None
+
+
 @router.post("", response_model=LeadOut, status_code=201)
 def create_lead(body: LeadCreate, db: DB, user: CurrentUser):
     phone = normalize_phone(body.phone) if body.phone else None
@@ -148,7 +169,8 @@ def create_lead(body: LeadCreate, db: DB, user: CurrentUser):
     lead = Lead(
         org_id=user.org_id,
         owner_id=owner_id,
-        **body.model_dump(exclude={"owner_id", "phone", "next_followup_at", "stage"}),
+        **body.model_dump(exclude={"owner_id", "phone", "next_followup_at", "stage", "custom_fields"}),
+        custom_fields=_clean_custom(body.custom_fields),
         phone=phone,
         stage=body.stage,
     )
@@ -183,6 +205,8 @@ def update_lead(lead_id: int, body: LeadUpdate, db: DB, user: CurrentUser):
         if dup:
             raise HTTPException(status.HTTP_409_CONFLICT, "Another lead already has this phone number")
         data["phone"] = phone
+    if "custom_fields" in data:
+        data["custom_fields"] = _clean_custom(data["custom_fields"])
     if "owner_id" in data:
         lead.owner_id = _resolve_owner(db, user, data.pop("owner_id"))
     stage = data.pop("stage", None)
@@ -286,17 +310,19 @@ HEADER_SYNONYMS: dict[str, list[str]] = {
 }
 
 
-def _map_headers(headers: list[str]) -> dict[str, int]:
+def _map_headers(headers: list[str], skip: set[int] | frozenset = frozenset()) -> dict[str, int]:
+    """Standard lead fields -> column index. Columns in `skip` belong to the company's own fields."""
     norm = [str(h or "").strip().lower().replace("_", " ") for h in headers]
     mapping: dict[str, int] = {}
+    taken = lambda i: i in skip or i in mapping.values()  # noqa: E731
     for field, synonyms in HEADER_SYNONYMS.items():
         for syn in synonyms:  # exact match first, by synonym priority
-            if syn in norm and norm.index(syn) not in mapping.values():
+            if syn in norm and not taken(norm.index(syn)):
                 mapping[field] = norm.index(syn)
                 break
         else:
             for i, h in enumerate(norm):
-                if i not in mapping.values() and any(syn in h for syn in synonyms[:3]):
+                if not taken(i) and any(syn in h for syn in synonyms[:3]):
                     mapping[field] = i
                     break
     return mapping
@@ -330,7 +356,37 @@ async def import_leads(
     if len(rows) < 2:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "File has no data rows")
     headers, data = rows[0], rows[1:]
-    mapping = _map_headers([str(h) if h is not None else "" for h in headers])
+    header_text = [str(h).strip() if h is not None else "" for h in headers]
+
+    # The company's own fields win over the standard ones ("Property Type" is a field, not Requirement).
+    org = user.org
+    fields = list(fields_for(org))
+    by_name = {}
+    for f in fields:
+        by_name[f["label"].strip().lower()] = f["key"]
+        by_name[f["key"]] = f["key"]
+    custom_cols: dict[int, str] = {}
+    for i, h in enumerate(header_text):
+        k = by_name.get(h.lower()) or by_name.get(slug(h))
+        if h and k:
+            custom_cols[i] = k
+    mapping = _map_headers(header_text, set(custom_cols))
+    # Any other column with a name becomes a new field, so nothing in the sheet is lost.
+    new_fields = []
+    for i, h in enumerate(header_text):
+        if not h or i in custom_cols or i in mapping.values() or h.lower() in IGNORED_COLUMNS:
+            continue
+        if not any(i < len(r) and r[i] not in (None, "") for r in data):
+            continue  # empty column
+        key = slug(h)
+        if key in {f["key"] for f in fields}:
+            key = f"{key}_{i}"
+        if len(fields) >= MAX_FIELDS:
+            break
+        f = {"key": key, "label": h[:60], "type": "text", "options": []}
+        fields.append(f)
+        new_fields.append(f)
+        custom_cols[i] = key
     if "name" not in mapping and "phone" not in mapping:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Could not find a Name or Phone column")
 
@@ -386,6 +442,9 @@ async def import_leads(
             source=source or cell(row, "source") or "Excel import",
             requirement=cell(row, "requirement"),
             budget=cell(row, "budget"),
+            custom_fields=_clean_custom(
+                {k: _cell_text(row[i]) for i, k in custom_cols.items() if i < len(row) and row[i] not in (None, "")}
+            ),
             deal_value=value,
             stage=Stage.new,
             tags=[],
@@ -398,11 +457,133 @@ async def import_leads(
         if email:
             existing_emails.add(email)
         created += 1
+    if new_fields:
+        org.lead_fields = fields  # new JSON list, so SQLAlchemy sees the change
     db.commit()
     return ImportResult(
         created=created,
         duplicates=duplicates,
         invalid=invalid,
         column_mapping={f: str(headers[i]) for f, i in mapping.items()},
+        custom_columns=[header_text[i] for i in sorted(custom_cols)],
         errors=errors,
+    )
+
+
+# ---------------------------------------------------------------- sample sheet
+TEMPLATE_HEADERS = ["Name", "Phone", "Email", "Company", "City", "Source", "Requirement", "Budget", "Deal Value"]
+TEMPLATE_ROWS = [
+    ["Arun Kumar", "9840012345", "arun.kumar@example.com", "Sri Balaji Constructions", "Chennai", "Website", "2BHK flat near OMR", "50-60 L", 5500000],
+    ["Priya Sharma", "9876501234", "priya@example.com", "Bright Future Academy", "Bengaluru", "Facebook Ads", "Data science course for 20 staff", "2-3 L", 250000],
+    ["Mohammed Irfan", "9003456789", "irfan@example.com", "Irfan Textiles", "Coimbatore", "Referral", "Billing software with GST", "40-60 K", 45000],
+    ["Lakshmi Narayanan", "9123456780", "lakshmi.n@example.com", "LN Hospitals", "Madurai", "Google Ads", "Clinic management app", "8-10 L", 900000],
+    ["Rahul Verma", "9812345670", "rahul.verma@example.com", "Verma Motors", "Hyderabad", "Walk-in", "Fleet insurance for 12 vehicles", "3-4 L", 320000],
+    ["Divya Raj", "9790011223", "divya@example.com", "Freshmart Supermarket", "Trichy", "IndiaMART", "POS + inventory for 3 branches", "1.5 L", 150000],
+    ["Suresh Babu", "9445566778", "", "Self", "Salem", "Justdial", "Family Kashmir tour package, 5 pax", "1-1.2 L", 110000],
+    ["Anjali Mehta", "9988776655", "anjali.m@example.com", "Mehta Exports", "Mumbai", "LinkedIn", "Website redesign + SEO", "3 L", 300000],
+]
+TEMPLATE_NOTES = [
+    ("Column", "What to enter", "Required?"),
+    ("Name", "Customer or contact person name", "Name or Phone needed"),
+    ("Phone", "10-digit mobile (98400 12345, 098400 12345 or +91 98400 12345 all work)", "Phone or Email needed"),
+    ("Email", "Email address", "Optional"),
+    ("Company", "Business / organisation name", "Optional"),
+    ("City", "City or area", "Optional"),
+    ("Source", "Where the lead came from: Website, Facebook Ads, Referral, Walk-in, IndiaMART…", "Optional"),
+    ("Requirement", "What the customer wants (product, service, course, property…)", "Optional"),
+    ("Budget", "Customer's budget in words, e.g. 50-60 L", "Optional"),
+    ("Deal Value", "Expected deal amount in rupees, numbers only", "Optional"),
+]
+
+
+@router.get("/import/template")
+def import_template(user: CurrentUser):
+    """A ready-to-fill Excel sheet with the columns the importer understands and sample rows."""
+    from fastapi.responses import Response
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.worksheet.datavalidation import DataValidation
+
+    from openpyxl.utils import get_column_letter
+
+    # The company's own fields follow the standard columns, with example values from the preset.
+    fields = fields_for(user.org)
+    samples = {f["key"]: f.get("samples") or f.get("options") or [] for f in preset_for(user.org.industry)}
+    head_fill = PatternFill("solid", fgColor="00B484")
+    custom_fill = PatternFill("solid", fgColor="0F1012")
+    head_font = Font(bold=True, color="FFFFFF")
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Leads"
+    ws.append(TEMPLATE_HEADERS + [f["label"] for f in fields])
+    for n, row in enumerate(TEMPLATE_ROWS):
+        extra = []
+        for f in fields:
+            ex = samples.get(f["key"]) or f.get("options") or []
+            if f["type"] == "date":
+                extra.append(f"2026-12-{10 + n:02d}")
+            else:
+                extra.append(ex[n % len(ex)] if ex else "")
+        ws.append(row + extra)
+    for i, c in enumerate(ws[1]):
+        c.fill, c.font = (head_fill if i < len(TEMPLATE_HEADERS) else custom_fill), head_font
+        c.alignment = Alignment(vertical="center")
+    ws.row_dimensions[1].height = 22
+    for col, width in zip("ABCDEFGHI", [22, 15, 28, 28, 14, 16, 38, 12, 14]):
+        ws.column_dimensions[col].width = width
+    for j, f in enumerate(fields, start=len(TEMPLATE_HEADERS) + 1):
+        letter = get_column_letter(j)
+        ws.column_dimensions[letter].width = max(16, len(f["label"]) + 4)
+        if f["type"] == "select" and f["options"] and len(",".join(f["options"])) < 250:
+            dv = DataValidation(type="list", formula1='"' + ",".join(o.replace(",", " ") for o in f["options"]) + '"', allow_blank=True, showErrorMessage=False)
+            ws.add_data_validation(dv)
+            dv.add(f"{letter}2:{letter}500")
+        if f["type"] in ("text", "select"):
+            for r in range(2, 501):
+                ws[f"{letter}{r}"].number_format = "@"
+    # Phone as text so Excel never turns it into 9.84E+09; deal value with Indian grouping.
+    for r in range(2, 501):
+        ws[f"B{r}"].number_format = "@"
+        ws[f"I{r}"].number_format = "#,##,##0"
+    for r in range(2, len(TEMPLATE_ROWS) + 2):
+        ws[f"B{r}"].value = str(ws[f"B{r}"].value)
+    sources = DataValidation(
+        type="list",
+        formula1='"Website,Facebook Ads,Instagram,Google Ads,Referral,Walk-in,IndiaMART,Justdial,LinkedIn,Cold call,Exhibition,Other"',
+        allow_blank=True,
+        showErrorMessage=False,  # suggestions only; any text is still accepted
+    )
+    ws.add_data_validation(sources)
+    sources.add("F2:F500")
+    ws.freeze_panes = "A2"
+    ws.auto_filter.ref = f"A1:{get_column_letter(len(TEMPLATE_HEADERS) + len(fields))}{len(TEMPLATE_ROWS) + 1}"
+
+    info = wb.create_sheet("How to fill")
+    info.append(["Qorvex CRM: lead import sheet"])
+    info["A1"].font = Font(bold=True, size=14)
+    info.append(["Replace the sample rows on the 'Leads' sheet with your own leads (delete the samples first), save, then upload it on Import leads."])
+    info.append(["Keep the first row as column names. Each row is one lead. Duplicate phone numbers or emails already in the CRM are skipped automatically."])
+    info.append([])
+    type_hint = {"text": "Text", "number": "Numbers only", "date": "Date, e.g. 2026-12-25", "select": "One of: "}
+    notes = list(TEMPLATE_NOTES) + [
+        (f["label"], type_hint[f["type"]] + (", ".join(f["options"]) if f["type"] == "select" else "") + "  (your company's field)", "Optional")
+        for f in fields
+    ]
+    for i, row in enumerate(notes, start=5):
+        info.append(list(row))
+        if i == 5:
+            for c in info[i]:
+                c.fill, c.font = head_fill, head_font
+    info.append([])
+    info.append(["Extra columns are fine: any column we don't recognise is saved on the lead as a new field, nothing is lost."])
+    info.column_dimensions["A"].width = 24
+    info.column_dimensions["B"].width = 80
+    info.column_dimensions["C"].width = 22
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    return Response(
+        buf.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="qorvex-leads-sample.xlsx"'},
     )
