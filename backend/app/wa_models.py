@@ -1,0 +1,178 @@
+"""WhatsApp Business (Meta Cloud API) data: the connected number, chats, templates and campaigns.
+
+Every row carries org_id like the rest of the CRM. Secrets (access token, app secret) are stored
+encrypted; see app/whatsapp/crypto.py.
+"""
+
+from datetime import datetime
+
+from sqlalchemy import JSON, Boolean, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.core.database import Base, UTCDateTime, utcnow
+
+
+class WaAccount(Base):
+    """One WhatsApp Business number per company, plus its AI assistant settings."""
+
+    __tablename__ = "wa_accounts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), unique=True, index=True)
+    # test = nothing leaves the CRM (try every feature without Meta); live = real WhatsApp via Meta.
+    mode: Mapped[str] = mapped_column(String(10), default="test")
+    phone_number_id: Mapped[str | None] = mapped_column(String(40), index=True)
+    waba_id: Mapped[str | None] = mapped_column(String(40))
+    access_token_enc: Mapped[str | None] = mapped_column(Text)
+    app_secret_enc: Mapped[str | None] = mapped_column(Text)
+    verify_token: Mapped[str] = mapped_column(String(64), index=True)
+    display_phone: Mapped[str | None] = mapped_column(String(30))
+    verified_name: Mapped[str | None] = mapped_column(String(200))
+    quality_rating: Mapped[str | None] = mapped_column(String(20))
+    status: Mapped[str] = mapped_column(String(20), default="not_connected")  # not_connected | connected | error
+    status_detail: Mapped[str | None] = mapped_column(String(500))
+    last_webhook_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    api_key_hash: Mapped[str | None] = mapped_column(String(128), index=True)
+    api_key_hint: Mapped[str | None] = mapped_column(String(20))
+
+    # AI assistant
+    assistant_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    assistant_name: Mapped[str] = mapped_column(String(60), default="Assistant")
+    business_info: Mapped[str | None] = mapped_column(Text)  # what the bot may say: products, prices, timings, address
+    assistant_language: Mapped[str] = mapped_column(String(20), default="auto")  # auto | english | tanglish | tamil | hindi
+    handoff_keywords: Mapped[list[str]] = mapped_column(JSON, default=list)
+    welcome_message: Mapped[str | None] = mapped_column(Text)
+    system_prompt: Mapped[str | None] = mapped_column(Text)  # the company's own instructions for the assistant
+    auto_create_leads: Mapped[bool] = mapped_column(Boolean, default=True)
+    auto_fill_leads: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
+
+
+class WaConversation(Base):
+    """One chat per customer number."""
+
+    __tablename__ = "wa_conversations"
+    __table_args__ = (UniqueConstraint("org_id", "wa_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    wa_id: Mapped[str] = mapped_column(String(20))  # digits only, e.g. 919840011111
+    name: Mapped[str | None] = mapped_column(String(200))
+    lead_id: Mapped[int | None] = mapped_column(ForeignKey("leads.id", ondelete="SET NULL"), index=True)
+    assigned_to: Mapped[int | None] = mapped_column(ForeignKey("users.id"), index=True)
+    status: Mapped[str] = mapped_column(String(12), default="open")  # open | closed
+    needs_human: Mapped[bool] = mapped_column(Boolean, default=False)
+    bot_paused: Mapped[bool] = mapped_column(Boolean, default=False)
+    opted_out: Mapped[bool] = mapped_column(Boolean, default=False)
+    unread: Mapped[int] = mapped_column(Integer, default=0)
+    last_message_at: Mapped[datetime | None] = mapped_column(UTCDateTime, index=True)
+    last_inbound_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    last_preview: Mapped[str | None] = mapped_column(String(200))
+    # Chatbot flow the customer is inside right now (Flow Templates), and the node waiting for their reply
+    flow_id: Mapped[int | None] = mapped_column(ForeignKey("wa_flows.id", ondelete="SET NULL"))
+    flow_node: Mapped[str | None] = mapped_column(String(40))
+    flow_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+    lead = relationship("Lead")
+    assignee = relationship("User")
+
+
+class WaMessage(Base):
+    __tablename__ = "wa_messages"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    conversation_id: Mapped[int] = mapped_column(ForeignKey("wa_conversations.id", ondelete="CASCADE"), index=True)
+    direction: Mapped[str] = mapped_column(String(3))  # in | out
+    type: Mapped[str] = mapped_column(String(20), default="text")  # text | template | image | document | audio | ...
+    body: Mapped[str | None] = mapped_column(Text)
+    template_name: Mapped[str | None] = mapped_column(String(120))
+    wamid: Mapped[str | None] = mapped_column(String(160), index=True)
+    status: Mapped[str] = mapped_column(String(12), default="sent")  # received | queued | sent | delivered | read | failed
+    error: Mapped[str | None] = mapped_column(String(500))
+    sender: Mapped[str] = mapped_column(String(12), default="customer")  # customer | user | assistant | campaign | api
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    campaign_id: Mapped[int | None] = mapped_column(ForeignKey("wa_campaigns.id", ondelete="SET NULL"), index=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
+
+    user = relationship("User")
+
+
+class WaTemplate(Base):
+    """Message templates. Meta must approve a template before it can start a chat or go in a campaign."""
+
+    __tablename__ = "wa_templates"
+    __table_args__ = (UniqueConstraint("org_id", "name", "language"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(120))  # lowercase_with_underscores
+    language: Mapped[str] = mapped_column(String(10), default="en")
+    category: Mapped[str] = mapped_column(String(20), default="MARKETING")  # MARKETING | UTILITY
+    header: Mapped[str | None] = mapped_column(String(60))
+    body: Mapped[str] = mapped_column(Text)
+    footer: Mapped[str | None] = mapped_column(String(60))
+    buttons: Mapped[list[dict]] = mapped_column(JSON, default=list)  # [{type: QUICK_REPLY|URL|PHONE_NUMBER, text, url?, phone?}]
+    examples: Mapped[list[str]] = mapped_column(JSON, default=list)  # sample values for {{1}}, {{2}}… (Meta needs them)
+    status: Mapped[str] = mapped_column(String(20), default="PENDING")  # PENDING | APPROVED | REJECTED | PAUSED | DISABLED
+    meta_id: Mapped[str | None] = mapped_column(String(40))
+    reason: Mapped[str | None] = mapped_column(String(500))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
+
+
+class WaCampaign(Base):
+    __tablename__ = "wa_campaigns"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    template_id: Mapped[int | None] = mapped_column(ForeignKey("wa_templates.id", ondelete="SET NULL"))
+    audience: Mapped[dict] = mapped_column(JSON, default=dict)  # {stages, sources, owner_ids, cities, lead_ids}
+    variables: Mapped[list[dict]] = mapped_column(JSON, default=list)  # [{source: field|text, value}] for {{1}}, {{2}}…
+    status: Mapped[str] = mapped_column(String(12), default="draft")  # draft | scheduled | running | done | cancelled
+    scheduled_at: Mapped[datetime | None] = mapped_column(UTCDateTime, index=True)
+    started_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+    template = relationship("WaTemplate")
+
+
+class WaRecipient(Base):
+    __tablename__ = "wa_campaign_recipients"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    campaign_id: Mapped[int] = mapped_column(ForeignKey("wa_campaigns.id", ondelete="CASCADE"), index=True)
+    lead_id: Mapped[int | None] = mapped_column(ForeignKey("leads.id", ondelete="SET NULL"))
+    wa_id: Mapped[str] = mapped_column(String(20))
+    name: Mapped[str | None] = mapped_column(String(200))
+    params: Mapped[list[str]] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(String(12), default="pending")  # pending | sent | delivered | read | replied | failed
+    wamid: Mapped[str | None] = mapped_column(String(160), index=True)
+    error: Mapped[str | None] = mapped_column(String(500))
+    sent_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+
+class WaFlow(Base):
+    """A chatbot conversation flow (Flow Templates): trigger keywords start it, nodes send messages with reply
+    options, ask questions that fill lead fields, and hand over to a person. See app/whatsapp/flows.py."""
+
+    __tablename__ = "wa_flows"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    description: Mapped[str | None] = mapped_column(Text)
+    category: Mapped[str] = mapped_column(String(40), default="Other")
+    status: Mapped[str] = mapped_column(String(12), default="standby")  # live | standby
+    keywords: Mapped[list[str]] = mapped_column(JSON, default=list)
+    nodes: Mapped[list[dict]] = mapped_column(JSON, default=list)
+    runs: Mapped[int] = mapped_column(Integer, default=0)
+    completed: Mapped[int] = mapped_column(Integer, default=0)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)

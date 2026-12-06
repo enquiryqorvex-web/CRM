@@ -234,3 +234,7 @@ class WalletTxn(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
 
     owner: Mapped[PlatformOwner | None] = relationship()
+
+
+# WhatsApp tables live in their own module; imported here so create_all() sees them.
+from app import wa_models  # noqa: E402,F401

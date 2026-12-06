@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.ai.pipeline import recover_interrupted
 from app.api import auth, calls, copilot, insights, leads, live, owner, reports, research, tasks
 from app.api import settings as org_settings
+from app.api import whatsapp
 from app.core.config import get_settings
 from app.core.database import Base, add_missing_columns, engine
 
@@ -23,7 +24,15 @@ async def lifespan(_: FastAPI):
     Path(get_settings().upload_dir).mkdir(parents=True, exist_ok=True)
     if n := recover_interrupted():
         logging.getLogger("qorvex").warning("Marked %d interrupted call analyses as failed", n)
+    # Background sender for scheduled / running WhatsApp campaigns.
+    import threading
+
+    from app.whatsapp.service import start_worker
+
+    stop = threading.Event()
+    start_worker(stop)
     yield
+    stop.set()
 
 
 settings = get_settings()
@@ -36,7 +45,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-for r in (auth.router, leads.router, tasks.router, insights.router, calls.router, research.router, copilot.router, reports.router, live.router, owner.router, org_settings.router):
+for r in (auth.router, leads.router, tasks.router, insights.router, calls.router, research.router, copilot.router, reports.router, live.router, owner.router, org_settings.router, whatsapp.router):
     app.include_router(r)
 
 

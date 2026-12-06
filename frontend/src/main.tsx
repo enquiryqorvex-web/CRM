@@ -2,7 +2,7 @@ import { lazy, StrictMode, Suspense, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { Toaster } from "sonner";
+import { Toaster, toast } from "sonner";
 import { Layout } from "@/components/Layout";
 import { PageLoader } from "@/components/ui";
 import { AuthProvider, useAuth } from "@/lib/auth";
@@ -19,6 +19,14 @@ const Followups = lazy(() => import("@/pages/Followups"));
 const Import = lazy(() => import("@/pages/Import"));
 const LeadDetail = lazy(() => import("@/pages/LeadDetail"));
 const LeadFields = lazy(() => import("@/pages/LeadFields"));
+const WaInbox = lazy(() => import("@/pages/whatsapp/Inbox"));
+const WaCampaigns = lazy(() => import("@/pages/whatsapp/Campaigns"));
+const WaTemplates = lazy(() => import("@/pages/whatsapp/Templates"));
+const WaAssistant = lazy(() => import("@/pages/whatsapp/Assistant"));
+const WaTools = lazy(() => import("@/pages/whatsapp/Tools"));
+const WaSettings = lazy(() => import("@/pages/whatsapp/Settings"));
+const WaFlows = lazy(() => import("@/pages/whatsapp/Flows"));
+const WaFlowEditor = lazy(() => import("@/pages/whatsapp/FlowEditor"));
 const Leads = lazy(() => import("@/pages/Leads"));
 const Pipeline = lazy(() => import("@/pages/Pipeline"));
 const Queue = lazy(() => import("@/pages/Queue"));
@@ -28,9 +36,24 @@ const Landing = lazy(() => import("@/pages/Landing"));
 const OwnerLogin = lazy(() => import("@/pages/owner/OwnerLogin"));
 const OwnerPortal = lazy(() => import("@/pages/owner/OwnerPortal"));
 
+// Whole CRM refreshes itself every 5 seconds while the tab is open (paused when the tab is in the background).
+// Unchanged data keeps the same object, so open forms and screens don't jump.
 const queryClient = new QueryClient({
-  defaultOptions: { queries: { staleTime: 15_000, refetchOnWindowFocus: true, retry: 1 } },
+  defaultOptions: { queries: { staleTime: 4_000, refetchInterval: 5_000, refetchIntervalInBackground: false, refetchOnWindowFocus: true, retry: 1 } },
 });
+
+// Pop-up messages always close by themselves, even if the mouse is resting on them
+// (sonner pauses its timer on hover, which made some stay on screen).
+const TOAST_MS = 3_500;
+for (const kind of ["success", "error", "info", "warning", "message"] as const) {
+  const show = toast[kind];
+  toast[kind] = ((message: Parameters<typeof show>[0], opts?: Parameters<typeof show>[1]) => {
+    const id = show(message, { duration: TOAST_MS, ...opts });
+    const ms = opts?.duration ?? TOAST_MS;
+    if (Number.isFinite(ms)) setTimeout(() => toast.dismiss(id), ms + 300);
+    return id;
+  }) as typeof show;
+}
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
@@ -72,12 +95,21 @@ createRoot(document.getElementById("root")!).render(
               <Route path="import" element={<Import />} />
               <Route path="team" element={<Team />} />
               <Route path="settings/lead-fields" element={<LeadFields />} />
+              <Route path="whatsapp" element={<WaInbox />} />
+              <Route path="whatsapp/campaigns" element={<WaCampaigns />} />
+              <Route path="whatsapp/templates" element={<WaTemplates />} />
+              <Route path="whatsapp/assistant" element={<WaAssistant />} />
+              <Route path="whatsapp/tools" element={<WaTools />} />
+              <Route path="whatsapp/settings" element={<WaSettings />} />
+              <Route path="whatsapp/flows" element={<WaFlows />} />
+              <Route path="whatsapp/flows/new" element={<WaFlowEditor />} />
+              <Route path="whatsapp/flows/:id" element={<WaFlowEditor />} />
             </Route>
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
           </Suspense>
         </AuthProvider>
-        <Toaster position="top-right" richColors closeButton />
+        <Toaster position="top-right" richColors closeButton duration={TOAST_MS} />
       </BrowserRouter>
     </QueryClientProvider>
   </StrictMode>,
