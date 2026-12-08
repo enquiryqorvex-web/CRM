@@ -1,6 +1,13 @@
 import { Suspense, useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router";
 import {
+  Bot,
+  FileText,
+  Inbox,
+  Megaphone,
+  MessageCircle,
+  Settings,
+  Wrench,
   CalendarCheck2,
   CalendarDays,
   ChevronDown,
@@ -15,11 +22,13 @@ import {
   Users,
   UsersRound,
   X,
+  Workflow,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/format";
 import { useQueue } from "@/lib/queries";
 import { useHRSummary } from "@/lib/hr";
+import { useWaStats } from "@/lib/whatsapp";
 import { MonitoringAgent } from "./MonitoringAgent";
 import { Logo } from "./Logo";
 import { Avatar, PageLoader } from "./ui";
@@ -53,6 +62,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const { isManager } = useAuth();
   const queue = useQueue();
   const hr = useHRSummary();
+  const wa = useWaStats();
   return (
     <nav className="flex h-full flex-col gap-7 overflow-y-auto px-4 py-6" onClick={onNavigate}>
       <Logo className="px-2 text-white" />
@@ -71,6 +81,19 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         <NavItem to="/attendance" icon={Clock3} label="Attendance" />
         <NavItem to="/leaves" icon={CalendarDays} label="Leave" badge={isManager ? hr.data?.pending_approvals || undefined : undefined} />
         {isManager && <NavItem to="/monitoring" icon={MonitorDot} label="Monitoring" />}
+      </div>
+      <div className="space-y-1">
+        <p className="flex items-center gap-1.5 px-3 pb-1 text-[11px] font-bold uppercase tracking-wider text-stone-500">
+          <MessageCircle className="size-3 text-brand-400" /> WhatsApp
+          {wa.data?.mode === "test" && <span className="ml-auto rounded bg-amber-400/15 px-1.5 py-px text-[9px] font-bold tracking-normal text-amber-300">TEST</span>}
+        </p>
+        <NavItem to="/whatsapp" end icon={Inbox} label="Inbox" badge={wa.data?.unread || undefined} />
+        {isManager && <NavItem to="/whatsapp/campaigns" icon={Megaphone} label="Bulk Campaigns" />}
+        <NavItem to="/whatsapp/templates" icon={FileText} label="Templates" />
+        <NavItem to="/whatsapp/flows" icon={Workflow} label="Flow Templates" />
+        <NavItem to="/whatsapp/assistant" icon={Bot} label="AI Assistant" />
+        <NavItem to="/whatsapp/tools" icon={Wrench} label="Data Tools" />
+        {isManager && <NavItem to="/whatsapp/settings" icon={Settings} label="Settings & API" />}
       </div>
       <div className="relative mt-auto overflow-hidden rounded-2xl border border-white/10 bg-white/[0.04] p-4">
         <div className="pointer-events-none absolute -right-8 -top-8 size-24 rounded-full bg-brand-500/25 blur-2xl" />

@@ -58,6 +58,16 @@ class Settings(BaseSettings):
     # Auto check-out + monitoring verifier loop (every minute). Tests turn it off.
     background_jobs: bool = True
 
+    # ---------------- WhatsApp (Meta Cloud API) ----------------
+    meta_graph_version: str = "v23.0"
+    # Public HTTPS address of this API, used for the webhook URL shown in WhatsApp Settings
+    # (e.g. https://api.yourdomain.com). Empty = the address the browser used.
+    public_api_url: str = ""
+    # Key for encrypting saved Meta tokens. Empty = derived from JWT_SECRET.
+    wa_encryption_key: str = ""
+    # Bulk campaigns: messages per second (Meta allows up to 80/s; stay well under it).
+    wa_campaign_rate: float = 10
+
     # ---------------- Uploads ----------------
     upload_dir: str = str(BACKEND_DIR / "uploads")
     max_upload_mb: int = 60

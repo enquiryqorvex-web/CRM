@@ -393,3 +393,7 @@ class MonitoringAudit(Base):
     action: Mapped[str] = mapped_column(String(40))
     detail: Mapped[str | None] = mapped_column(String(400))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
+
+
+# WhatsApp tables live in their own module; imported here so create_all() sees them.
+from app import wa_models  # noqa: E402,F401

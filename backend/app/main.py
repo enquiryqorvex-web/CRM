@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.ai.pipeline import recover_interrupted
 from app.api import attendance, auth, calls, copilot, hr, insights, leads, live, monitoring, owner, reports, research, tasks
 from app.api import settings as org_settings
+from app.api import whatsapp
 from app.core.config import get_settings
 from app.core.database import Base, add_missing_columns, engine
 from app.monitoring import hr_loop
@@ -26,9 +27,17 @@ async def lifespan(_: FastAPI):
     Path(get_settings().upload_dir).mkdir(parents=True, exist_ok=True)
     if n := recover_interrupted():
         logging.getLogger("qorvex").warning("Marked %d interrupted call analyses as failed", n)
+    # Background sender for scheduled / running WhatsApp campaigns.
+    import threading
+
+    from app.whatsapp.service import start_worker
+
+    stop = threading.Event()
+    start_worker(stop)
     # Every minute: close forgotten check-outs and verify live monitoring streams.
     job = asyncio.create_task(hr_loop()) if get_settings().background_jobs else None
     yield
+    stop.set()
     if job:
         job.cancel()
         with contextlib.suppress(asyncio.CancelledError):
@@ -45,7 +54,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-for r in (auth.router, leads.router, tasks.router, insights.router, calls.router, research.router, copilot.router, reports.router, live.router, owner.router, org_settings.router, hr.router, attendance.router, monitoring.router):
+for r in (auth.router, leads.router, tasks.router, insights.router, calls.router, research.router, copilot.router, reports.router, live.router, owner.router, org_settings.router, hr.router, attendance.router, monitoring.router, whatsapp.router):
     app.include_router(r)
 
 
