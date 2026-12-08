@@ -1,10 +1,25 @@
+import json
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
+from pydantic import BeforeValidator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
+
+
+def _parse_cors_origins(v: object) -> list[str]:
+    if isinstance(v, list):
+        return [str(x).strip().rstrip("/") for x in v if str(x).strip()]
+    if isinstance(v, str):
+        s = v.strip()
+        if not s:
+            return []
+        if s.startswith("["):
+            return [str(x).strip().rstrip("/") for x in json.loads(s) if str(x).strip()]
+        return [part.strip().rstrip("/") for part in s.split(",") if part.strip()]
+    return []
 
 
 class Settings(BaseSettings):
@@ -15,7 +30,11 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./qorvex.db"
     jwt_secret: str = "change-me-in-production"
     jwt_expire_minutes: int = 60 * 24 * 7
-    cors_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
+    cors_origins: Annotated[list[str], BeforeValidator(_parse_cors_origins)] = [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ]
+    cors_origin_regex: str = ""
 
     # ---------------- AI: LLM (call analysis) ----------------
     # Swap providers later by changing these values only — no code changes in the routes.
