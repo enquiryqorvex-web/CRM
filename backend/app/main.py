@@ -18,6 +18,25 @@ from app.monitoring import hr_loop
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 
 
+def _ensure_initial_owner(log: logging.Logger) -> None:
+    s = get_settings()
+    email = s.initial_owner_email.strip().lower()
+    if not email or not s.initial_owner_password:
+        return
+    from sqlalchemy import func, select
+
+    from app.core.database import SessionLocal
+    from app.core.security import hash_password
+    from app.models import PlatformOwner
+
+    with SessionLocal() as db:
+        if db.scalar(select(PlatformOwner.id).where(func.lower(PlatformOwner.email) == email)):
+            return
+        db.add(PlatformOwner(email=email, name=s.initial_owner_name.strip() or "Qorvex Owner", password_hash=hash_password(s.initial_owner_password), is_active=True))
+        db.commit()
+        log.info("Created initial platform owner: %s", email)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     log = logging.getLogger("qorvex")
@@ -29,6 +48,7 @@ async def lifespan(_: FastAPI):
     Path(get_settings().upload_dir).mkdir(parents=True, exist_ok=True)
     if n := recover_interrupted():
         log.warning("Marked %d interrupted call analyses as failed", n)
+    _ensure_initial_owner(log)
     log.info("Database ready; starting background workers")
     # Background sender for scheduled / running WhatsApp campaigns.
     import threading

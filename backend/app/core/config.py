@@ -91,6 +91,11 @@ class Settings(BaseSettings):
     upload_dir: str = str(BACKEND_DIR / "uploads")
     max_upload_mb: int = 60
 
+    # ---------------- Optional initial /owner bootstrap ----------------
+    initial_owner_email: str = ""
+    initial_owner_password: str = ""
+    initial_owner_name: str = "Qorvex Owner"
+
 
 @lru_cache
 def get_settings() -> Settings:
