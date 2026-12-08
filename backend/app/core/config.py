@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import BeforeValidator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 
@@ -30,7 +30,7 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./qorvex.db"
     jwt_secret: str = "change-me-in-production"
     jwt_expire_minutes: int = 60 * 24 * 7
-    cors_origins: Annotated[list[str], BeforeValidator(_parse_cors_origins)] = [
+    cors_origins: Annotated[list[str], NoDecode, BeforeValidator(_parse_cors_origins)] = [
         "http://localhost:5173",
         "http://127.0.0.1:5173",
     ]
