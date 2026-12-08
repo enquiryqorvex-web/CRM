@@ -20,13 +20,16 @@ logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(messag
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    log = logging.getLogger("qorvex")
+    log.info("Initializing database...")
     # Dev convenience. Production schema changes go through Alembic migrations (Phase 6).
     Base.metadata.create_all(engine)
     if added := add_missing_columns():
-        logging.getLogger("qorvex").warning("Database upgraded, added columns: %s", ", ".join(added))
+        log.warning("Database upgraded, added columns: %s", ", ".join(added))
     Path(get_settings().upload_dir).mkdir(parents=True, exist_ok=True)
     if n := recover_interrupted():
-        logging.getLogger("qorvex").warning("Marked %d interrupted call analyses as failed", n)
+        log.warning("Marked %d interrupted call analyses as failed", n)
+    log.info("Database ready; starting background workers")
     # Background sender for scheduled / running WhatsApp campaigns.
     import threading
 
