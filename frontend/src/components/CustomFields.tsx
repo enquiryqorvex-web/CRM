@@ -15,6 +15,31 @@ export function fieldsWithExtras(fields: LeadFieldDef[], values: Record<string, 
   return [...fields, ...extras];
 }
 
+/** One input for a company field (text, number, date or select). */
+export function CustomFieldInput({ field: f, value: v, onChange, id }: { field: LeadFieldDef; value: string; onChange: (v: string) => void; id: string }) {
+  if (f.type === "select")
+    return (
+      <select id={id} className="input bg-white" value={v} onChange={(e) => onChange(e.target.value)}>
+        <option value="">Select</option>
+        {/* keep an old value that is no longer an option */}
+        {v && !f.options.includes(v) && <option value={v}>{v}</option>}
+        {f.options.map((o) => (
+          <option key={o}>{o}</option>
+        ))}
+      </select>
+    );
+  return (
+    <input
+      id={id}
+      className="input bg-white"
+      type={f.type === "date" ? "date" : "text"}
+      inputMode={f.type === "number" ? "decimal" : undefined}
+      value={v}
+      onChange={(e) => onChange(f.type === "number" ? e.target.value.replace(/[^\d.,-]/g, "") : e.target.value)}
+    />
+  );
+}
+
 /** Inputs for the company's own lead details, used by the new-lead and edit-lead forms. */
 export function CustomFieldInputs({
   values,
@@ -45,34 +70,12 @@ export function CustomFieldInputs({
         <p className="text-xs text-stone-500">No extra fields yet.{isManager && " Add fields like Course, Property Type or Vehicle Model from Edit fields."}</p>
       ) : (
         <div className="grid gap-3 sm:grid-cols-2">
-          {fields.map((f) => {
-            const id = `${idPrefix}-${f.key}`;
-            const v = values[f.key] ?? "";
-            return (
-              <div key={f.key} className="min-w-0">
-                <label className="label" htmlFor={id}>{f.label}</label>
-                {f.type === "select" ? (
-                  <select id={id} className="input bg-white" value={v} onChange={(e) => set(f.key, e.target.value)}>
-                    <option value="">Select</option>
-                    {/* keep an old value that is no longer an option */}
-                    {v && !f.options.includes(v) && <option value={v}>{v}</option>}
-                    {f.options.map((o) => (
-                      <option key={o}>{o}</option>
-                    ))}
-                  </select>
-                ) : (
-                  <input
-                    id={id}
-                    className="input bg-white"
-                    type={f.type === "date" ? "date" : "text"}
-                    inputMode={f.type === "number" ? "decimal" : undefined}
-                    value={v}
-                    onChange={(e) => set(f.key, f.type === "number" ? e.target.value.replace(/[^\d.,-]/g, "") : e.target.value)}
-                  />
-                )}
-              </div>
-            );
-          })}
+          {fields.map((f) => (
+            <div key={f.key} className="min-w-0">
+              <label className="label" htmlFor={`${idPrefix}-${f.key}`}>{f.label}</label>
+              <CustomFieldInput id={`${idPrefix}-${f.key}`} field={f} value={values[f.key] ?? ""} onChange={(v) => set(f.key, v)} />
+            </div>
+          ))}
         </div>
       )}
     </div>

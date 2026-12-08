@@ -70,7 +70,7 @@ function pickMime(): string | undefined {
   return ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus"].find((m) => MediaRecorder.isTypeSupported(m));
 }
 
-export function LiveCallCoach({ lead, compact = false }: { lead: Lead; compact?: boolean }) {
+export function LiveCallCoach({ lead, compact = false, bare = false }: { lead: Lead; compact?: boolean; bare?: boolean }) {
   const [phase, setPhase] = useState<"idle" | "live" | "ended">("idle");
   const [lang, setLang] = useState<Lang>("tanglish");
   const [consent, setConsent] = useState(false);
@@ -237,14 +237,16 @@ export function LiveCallCoach({ lead, compact = false }: { lead: Lead; compact?:
   /* ---------------------------------------------------------------- idle */
   if (phase === "idle") {
     return (
-      <div className={cn("card p-5", compact && "p-4")}>
+      <div className={cn(!bare && "card p-5", !bare && compact && "p-4")}>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h3 className="flex items-center gap-2 text-sm font-bold text-stone-900">
-              <Radio className="size-4 text-rose-500" /> Live Call Coach
-            </h3>
-            <p className="mt-1 max-w-xl text-xs text-stone-500">
-              Put the phone on <b>speaker</b> near the laptop and start. AI listens, shows the transcript, and warns you the moment the customer starts slipping, with
+            {!bare && (
+              <h3 className="mb-1 flex items-center gap-2 text-sm font-bold text-stone-900">
+                <Radio className="size-4 text-rose-500" /> Live coach
+              </h3>
+            )}
+            <p className="max-w-xl text-sm text-stone-600">
+              Put the phone on <b>speaker</b> near the laptop and start. You'll see the conversation as it happens, a warning when the customer starts slipping, and
               what to say next.
             </p>
           </div>
@@ -266,12 +268,12 @@ export function LiveCallCoach({ lead, compact = false }: { lead: Lead; compact?:
         <label className="mt-4 flex cursor-pointer items-start gap-2.5 rounded-xl bg-stone-50 p-3 text-xs text-stone-600">
           <input type="checkbox" className="mt-0.5 size-4 accent-brand-600" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
           <span>
-            <b className="text-stone-800">I told the customer this call is assisted by AI and they agreed.</b> Short audio clips are sent to the AI (Google Gemini) for
-            transcription and are not stored; only the text is kept if you save the call.
+            <b className="text-stone-800">The customer knows this call is being assisted and agreed.</b> Short audio clips are sent for transcription (Google Gemini)
+            and are not stored; only the text is kept if you save the call.
           </span>
         </label>
         <button className="btn-jade mt-4 w-full py-3" disabled={!consent} onClick={start}>
-          <Mic className="size-4" /> Start live coaching
+          <Mic className="size-4" /> Start coaching
         </button>
       </div>
     );
@@ -280,7 +282,7 @@ export function LiveCallCoach({ lead, compact = false }: { lead: Lead; compact?:
   /* ---------------------------------------------------------------- live / ended */
   const risk = coach ? RISK[coach.risk_level] : null;
   return (
-    <div className="card overflow-hidden">
+    <div className={cn("overflow-hidden", bare ? "rounded-xl border border-stone-200" : "card")}>
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 px-5 py-3">
         <div className="flex items-center gap-2 text-sm font-bold text-stone-900">
           {phase === "live" ? (

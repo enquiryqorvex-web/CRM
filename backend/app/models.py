@@ -1,9 +1,9 @@
 """Core CRM data model. Every tenant-owned row carries org_id; all queries must be scoped by it."""
 
-from datetime import datetime
+from datetime import date, datetime
 from enum import StrEnum
 
-from sqlalchemy import JSON, Boolean, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Boolean, Date, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base, UTCDateTime, utcnow
@@ -59,6 +59,8 @@ class Organization(Base):
     signup_source: Mapped[str] = mapped_column(String(20), default="owner", server_default="owner")  # owner | self
     # Extra lead details this business captures ([{key, label, type, options}]). None = industry preset.
     lead_fields: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # HR rules (work hours, weekly off, holidays, leave quota, office location). None = defaults (app/hr.py).
+    hr_settings: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     @property
     def lead_field_defs(self) -> list[dict]:
@@ -80,6 +82,17 @@ class User(Base):
     role: Mapped[str] = mapped_column(String(20), default=Role.rep)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    # HR profile
+    department_id: Mapped[int | None] = mapped_column(ForeignKey("departments.id"), index=True)
+    designation: Mapped[str | None] = mapped_column(String(100))
+    employee_code: Mapped[str | None] = mapped_column(String(30))
+    joining_date: Mapped[date | None] = mapped_column(Date)
+    reports_to_id: Mapped[int | None] = mapped_column(Integer)  # another user in the org (no FK: avoids a self-cycle)
+    # Live work status while checked in: online | break | offline (see UserStatusLog for the timeline)
+    presence: Mapped[str] = mapped_column(String(20), default="offline", server_default="offline")
+    last_heartbeat_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    # Screen/camera monitoring override: None = role default, "monitored" or "exempt"
+    monitoring_mode: Mapped[str | None] = mapped_column(String(20))
 
     org: Mapped[Organization] = relationship()
 
@@ -103,6 +116,7 @@ class Lead(Base):
     score: Mapped[int] = mapped_column(Integer, default=0)  # 0-100 priority score
     requirement: Mapped[str | None] = mapped_column(Text)
     budget: Mapped[str | None] = mapped_column(String(100))
+    temperature: Mapped[str | None] = mapped_column(String(10), index=True)  # hot / warm / cold (rep's call)
     lost_reason: Mapped[str | None] = mapped_column(String(200))
     tags: Mapped[list[str]] = mapped_column(JSON, default=list)
     custom_fields: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # {field key: value}
@@ -234,3 +248,148 @@ class WalletTxn(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
 
     owner: Mapped[PlatformOwner | None] = relationship()
+
+
+# ---------------------------------------------------------------- HRMS
+class LeaveStatus(StrEnum):
+    pending = "pending"
+    approved = "approved"
+    rejected = "rejected"
+    cancelled = "cancelled"
+
+
+class Department(Base):
+    __tablename__ = "departments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    head_id: Mapped[int | None] = mapped_column(Integer)  # user id of the department head
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class Attendance(Base):
+    """One row per employee per working day (the org's local date)."""
+
+    __tablename__ = "attendance"
+    __table_args__ = (UniqueConstraint("user_id", "day", name="uq_attendance_user_day"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    day: Mapped[date] = mapped_column(Date, index=True)
+    check_in_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    check_out_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    # present | half_day | wfh | absent | leave. Computed at check-out; a manager can override it.
+    status: Mapped[str] = mapped_column(String(20), default="present", server_default="present")
+    status_locked: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")  # set by a manager edit
+    auto_checkout: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    comp_off_earned: Mapped[float] = mapped_column(Float, default=0, server_default="0")
+    break_min: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    idle_min: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    monitored_sec: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    unmonitored_sec: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    edited_by_id: Mapped[int | None] = mapped_column(Integer)
+    in_lat: Mapped[float | None] = mapped_column(Float)
+    in_lng: Mapped[float | None] = mapped_column(Float)
+    in_accuracy: Mapped[float | None] = mapped_column(Float)  # metres, as reported by the device
+    out_lat: Mapped[float | None] = mapped_column(Float)
+    out_lng: Mapped[float | None] = mapped_column(Float)
+    out_accuracy: Mapped[float | None] = mapped_column(Float)
+    note: Mapped[str | None] = mapped_column(String(300))
+
+
+class LeaveRequest(Base):
+    __tablename__ = "leave_requests"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    leave_type: Mapped[str] = mapped_column(String(20))
+    start_date: Mapped[date] = mapped_column(Date, index=True)
+    end_date: Mapped[date] = mapped_column(Date, index=True)
+    half_day: Mapped[bool] = mapped_column(Boolean, default=False)
+    from_time: Mapped[str | None] = mapped_column(String(5))  # permission only: "HH:MM"
+    to_time: Mapped[str | None] = mapped_column(String(5))
+    days: Mapped[float] = mapped_column(Float)
+    reason: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(20), default=LeaveStatus.pending, index=True)
+    decided_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    decided_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    decision_note: Mapped[str | None] = mapped_column(String(300))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+    user: Mapped[User] = relationship(foreign_keys=[user_id])
+    approvals: Mapped[list[LeaveApproval]] = relationship(cascade="all, delete-orphan", order_by="LeaveApproval.id")
+
+
+class LeaveApproval(Base):
+    """One row per approver the applicant picked. All must approve; one rejection rejects."""
+
+    __tablename__ = "leave_approvals"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    leave_id: Mapped[int] = mapped_column(ForeignKey("leave_requests.id", ondelete="CASCADE"), index=True)
+    approver_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    status: Mapped[str] = mapped_column(String(20), default="pending")  # pending | approved | rejected
+    comment: Mapped[str | None] = mapped_column(String(300))
+    decided_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+
+class UserStatusLog(Base):
+    """Work-status timeline: online, break, offline, idle (away from screen), screen_off (not monitored)."""
+
+    __tablename__ = "user_status_logs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    day: Mapped[date] = mapped_column(Date, index=True)
+    status: Mapped[str] = mapped_column(String(20))
+    started_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    ended_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    note: Mapped[str | None] = mapped_column(String(200))
+
+
+class MonitoringSample(Base):
+    """What the verifier saw for one employee at one minute: VERIFIED / UNVERIFIED / EXEMPT / INDETERMINATE."""
+
+    __tablename__ = "monitoring_samples"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    day: Mapped[date] = mapped_column(Date, index=True)
+    at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    verdict: Mapped[str] = mapped_column(String(20))
+    camera: Mapped[bool] = mapped_column(Boolean, default=False)
+    screen: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class MonitoringExemption(Base):
+    __tablename__ = "monitoring_exemptions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    scope: Mapped[str] = mapped_column(String(10))  # all | camera | screen
+    reason: Mapped[str] = mapped_column(String(300))
+    expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    created_by_id: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    revoked_by_id: Mapped[int | None] = mapped_column(Integer)
+
+
+class MonitoringAudit(Base):
+    """Who changed whose monitoring, and how."""
+
+    __tablename__ = "monitoring_audit"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    actor_id: Mapped[int] = mapped_column(Integer)
+    user_id: Mapped[int | None] = mapped_column(Integer)
+    action: Mapped[str] = mapped_column(String(40))
+    detail: Mapped[str | None] = mapped_column(String(400))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)

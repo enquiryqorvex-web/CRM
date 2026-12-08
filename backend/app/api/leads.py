@@ -99,6 +99,7 @@ def list_leads(
     stage: list[Stage] | None = Query(None),
     owner_id: int | None = None,
     source: str | None = None,
+    temperature: Literal["hot", "warm", "cold"] | None = None,
     sort: Literal["score", "created", "updated", "followup", "value", "name"] = "score",
     page: int = Query(1, ge=1),
     page_size: int = Query(25, ge=1, le=500),
@@ -115,6 +116,8 @@ def list_leads(
         query = query.where(Lead.owner_id == owner_id)
     if source:
         query = query.where(Lead.source == source)
+    if temperature:
+        query = query.where(Lead.temperature == temperature)
 
     total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
     order = {

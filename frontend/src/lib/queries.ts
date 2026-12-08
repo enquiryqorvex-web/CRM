@@ -32,6 +32,7 @@ export interface LeadFilters {
   stage?: Stage[];
   owner_id?: number;
   source?: string;
+  temperature?: string;
   sort?: string;
   page?: number;
   page_size?: number;

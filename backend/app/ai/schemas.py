@@ -51,6 +51,12 @@ class Scorecard(BaseModel):
     coaching_tips: list[str] = Field(description="Up to 3 specific, actionable improvements.")
 
 
+class FieldUpdate(BaseModel):
+    field: str = Field(description="Key of a lead field from the <lead_fields> list, exactly as written there.")
+    value: str = Field(description="New value from the call. For select fields use one of the listed options; dates as YYYY-MM-DD; numbers as plain digits.")
+    evidence: str = Field(description="Short quote or paraphrase of what the customer said that gives this value.")
+
+
 class CallInsights(BaseModel):
     summary: str = Field(description="3-5 sentence English summary of the call.")
     call_outcome: OutcomeName
@@ -74,6 +80,10 @@ class CallInsights(BaseModel):
     followup_reason: str | None
     suggested_stage: StageName | None = Field(description="Pipeline stage the lead should move to after this call. null to keep the current stage.")
     lost_reason: LostReason | None = Field(description="Only when suggested_stage is 'lost'. Otherwise null.")
+    field_updates: list[FieldUpdate] = Field(
+        default_factory=list,
+        description="Lead fields the customer gave a value for on this call, including corrections to values the CRM already has. Only fields from <lead_fields>; skip anything not said or unchanged.",
+    )
     whatsapp_message: str = Field(
         description="A short, polite follow-up WhatsApp message to the customer, in the customer's language and script style (Tanglish in Roman script if they spoke Tanglish)."
     )

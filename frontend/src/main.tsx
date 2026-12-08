@@ -23,6 +23,12 @@ const Leads = lazy(() => import("@/pages/Leads"));
 const Pipeline = lazy(() => import("@/pages/Pipeline"));
 const Queue = lazy(() => import("@/pages/Queue"));
 const Team = lazy(() => import("@/pages/Team"));
+const Attendance = lazy(() => import("@/pages/Attendance"));
+const Leaves = lazy(() => import("@/pages/Leaves"));
+const Monitoring = lazy(() => import("@/pages/Monitoring"));
+const Departments = lazy(() => import("@/pages/Departments"));
+const DepartmentDetail = lazy(() => import("@/pages/Departments").then((m) => ({ default: m.DepartmentDetailPage })));
+const MemberReport = lazy(() => import("@/pages/MemberReport"));
 const Signup = lazy(() => import("@/pages/Signup"));
 const Landing = lazy(() => import("@/pages/Landing"));
 const OwnerLogin = lazy(() => import("@/pages/owner/OwnerLogin"));
@@ -71,6 +77,12 @@ createRoot(document.getElementById("root")!).render(
               <Route path="daily-report" element={<DailyReport />} />
               <Route path="import" element={<Import />} />
               <Route path="team" element={<Team />} />
+              <Route path="team/:id" element={<MemberReport />} />
+              <Route path="attendance" element={<Attendance />} />
+              <Route path="leaves" element={<Leaves />} />
+              <Route path="monitoring" element={<Monitoring />} />
+              <Route path="departments" element={<Departments />} />
+              <Route path="departments/:id" element={<DepartmentDetail />} />
               <Route path="settings/lead-fields" element={<LeadFields />} />
             </Route>
             <Route path="*" element={<Navigate to="/" replace />} />

@@ -1,29 +1,26 @@
-import { Suspense, useEffect, useState, type FormEvent } from "react";
-import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
+import { Suspense, useEffect, useState } from "react";
+import { NavLink, Outlet, useLocation } from "react-router";
 import {
-  AudioLines,
-  BarChart3,
   CalendarCheck2,
+  CalendarDays,
   ChevronDown,
+  Building2,
+  Clock3,
+  MonitorDot,
   Kanban,
   LayoutDashboard,
   LogOut,
   Menu,
   PhoneCall,
-  Plus,
-  Search,
-  Sparkles,
-  TrendingDown,
-  Upload,
   Users,
-  SlidersHorizontal,
   UsersRound,
   X,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/format";
 import { useQueue } from "@/lib/queries";
-import { LeadFormModal } from "./LeadFormModal";
+import { useHRSummary } from "@/lib/hr";
+import { MonitoringAgent } from "./MonitoringAgent";
 import { Logo } from "./Logo";
 import { Avatar, PageLoader } from "./ui";
 
@@ -55,29 +52,25 @@ function NavItem({ to, icon: Icon, label, badge, end }: { to: string; icon: type
 function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const { isManager } = useAuth();
   const queue = useQueue();
+  const hr = useHRSummary();
   return (
     <nav className="flex h-full flex-col gap-7 overflow-y-auto px-4 py-6" onClick={onNavigate}>
       <Logo className="px-2 text-white" />
       <div className="space-y-1">
-        <p className="px-3 pb-1 text-[11px] font-bold uppercase tracking-wider text-stone-500">Sell</p>
+        <p className="px-3 pb-1 text-[11px] font-bold uppercase tracking-wider text-stone-500">Sales</p>
         <NavItem to="/" end icon={LayoutDashboard} label="Dashboard" />
         <NavItem to="/queue" icon={PhoneCall} label="Call Queue" badge={queue.data?.length} />
         <NavItem to="/leads" icon={Users} label="Leads" />
         <NavItem to="/pipeline" icon={Kanban} label="Pipeline" />
         <NavItem to="/followups" icon={CalendarCheck2} label="Follow-ups" />
-        <NavItem to="/import" icon={Upload} label="Import leads" />
-        {isManager && <NavItem to="/team" icon={UsersRound} label="Team" />}
-        {isManager && <NavItem to="/settings/lead-fields" icon={SlidersHorizontal} label="Lead fields" />}
       </div>
       <div className="space-y-1">
-        <p className="flex items-center gap-1.5 px-3 pb-1 text-[11px] font-bold uppercase tracking-wider text-stone-500">
-          <Sparkles className="size-3 text-brand-400" /> AI Suite
-        </p>
-        <NavItem to="/calls" icon={AudioLines} label="Call Intelligence" />
-        <NavItem to="/research" icon={Search} label="Lead Research" />
-        <NavItem to="/copilot" icon={Sparkles} label="Sales Copilot" />
-        <NavItem to="/lost-deals" icon={TrendingDown} label="Lost Deal AI" />
-        <NavItem to="/daily-report" icon={BarChart3} label="Daily Report" />
+        <p className="px-3 pb-1 text-[11px] font-bold uppercase tracking-wider text-stone-500">HRMS</p>
+        {isManager && <NavItem to="/team" icon={UsersRound} label="Team" />}
+        {isManager && <NavItem to="/departments" icon={Building2} label="Departments" />}
+        <NavItem to="/attendance" icon={Clock3} label="Attendance" />
+        <NavItem to="/leaves" icon={CalendarDays} label="Leave" badge={isManager ? hr.data?.pending_approvals || undefined : undefined} />
+        {isManager && <NavItem to="/monitoring" icon={MonitorDot} label="Monitoring" />}
       </div>
       <div className="relative mt-auto overflow-hidden rounded-2xl border border-white/10 bg-white/[0.04] p-4">
         <div className="pointer-events-none absolute -right-8 -top-8 size-24 rounded-full bg-brand-500/25 blur-2xl" />
@@ -132,28 +125,9 @@ function UserMenu() {
 
 export function Layout() {
   const [mobileNav, setMobileNav] = useState(false);
-  const [newLead, setNewLead] = useState(false);
-  const [q, setQ] = useState("");
-  const navigate = useNavigate();
   const location = useLocation();
 
   useEffect(() => setMobileNav(false), [location.pathname]);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        document.getElementById("global-search")?.focus();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
-
-  function search(e: FormEvent) {
-    e.preventDefault();
-    navigate(`/leads?q=${encodeURIComponent(q.trim())}`);
-  }
-
   return (
     <div className="flex h-full w-full overflow-hidden">
       <aside className="hidden w-64 shrink-0 bg-ink-950 lg:block print:hidden">
@@ -173,41 +147,24 @@ export function Layout() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-20 shrink-0 border-b border-paper-dark bg-paper/85 backdrop-blur print:hidden">
-          <div className="mx-auto flex h-16 max-w-[1400px] items-center gap-3 px-4 sm:px-6 lg:px-8">
+          <div className="flex h-16 items-center gap-3 px-4 sm:px-6 lg:px-8">
             <button className="rounded-lg p-2 text-stone-500 hover:bg-stone-100 lg:hidden" onClick={() => setMobileNav(true)} aria-label="Open menu">
               <Menu className="size-5" />
             </button>
-            <form onSubmit={search} className="relative min-w-0 max-w-md flex-1">
-              <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-stone-400" />
-              <input
-                id="global-search"
-                className="input min-w-0 truncate border-paper-dark bg-white/70 py-2 pl-9 pr-3 focus:bg-white lg:pr-16"
-                placeholder="Search leads by name, phone, city…"
-                value={q}
-                onChange={(e) => setQ(e.target.value)}
-              />
-              <kbd className="pointer-events-none absolute right-3 top-1/2 hidden -translate-y-1/2 rounded-md border border-stone-200 bg-white px-1.5 text-[10px] font-semibold text-stone-400 lg:block">
-                Ctrl K
-              </kbd>
-            </form>
             <div className="ml-auto flex shrink-0 items-center gap-2">
-              <button className="btn-primary px-3 sm:px-4" onClick={() => setNewLead(true)}>
-                <Plus className="size-4" />
-                <span className="hidden sm:inline">New lead</span>
-              </button>
+              <MonitoringAgent enabled />
               <UserMenu />
             </div>
           </div>
         </header>
         <main className="flex-1 overflow-y-auto overflow-x-hidden [scrollbar-gutter:stable] print:overflow-visible">
-          <div className="mx-auto max-w-[1400px] p-4 sm:p-6 lg:p-8">
+          <div className="w-full p-4 sm:p-6 lg:p-8">
             <Suspense fallback={<PageLoader />}>
               <Outlet />
             </Suspense>
           </div>
         </main>
       </div>
-      <LeadFormModal open={newLead} onClose={() => setNewLead(false)} />
     </div>
   );
 }

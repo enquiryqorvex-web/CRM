@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AlertTriangle, Building2, CheckCircle2, Globe, HelpCircle, Loader2, RefreshCw, Sparkles, Target, TrendingUp } from "lucide-react";
+import { AlertTriangle, Building2, CheckCircle2, Globe, HelpCircle, Loader2, RefreshCw, FileText, Target, TrendingUp } from "lucide-react";
 import { toast } from "sonner";
 import { errorMessage, type Lead } from "@/lib/api";
 import { cn, relTime } from "@/lib/format";
@@ -28,7 +28,7 @@ function List({ icon: Icon, title, items, tone }: { icon: typeof Target; title: 
 }
 
 /** AI research brief for one lead: needs, signals, risks, pitch, questions; optional company website research. */
-export function LeadBriefCard({ lead }: { lead: Lead }) {
+export function LeadBriefCard({ lead, bare = false }: { lead: Lead; bare?: boolean }) {
   const ai = useAIStatus();
   const { data, isLoading } = useLeadBrief(lead.id);
   const gen = useGenerateBrief(lead.id);
@@ -47,10 +47,10 @@ export function LeadBriefCard({ lead }: { lead: Lead }) {
   }
 
   return (
-    <div className="card p-5">
+    <div className={cn(!bare && "card p-5")}>
       <div className="mb-3 flex items-center justify-between gap-2">
         <h3 className="flex items-center gap-2 text-sm font-bold text-stone-900">
-          <Sparkles className="size-4 text-brand-600" /> AI lead brief
+          {bare ? "Pre-call brief" : <><Target className="size-4 text-brand-600" /> Pre-call brief</>}
         </h3>
         {b && (
           <span className={cn("rounded-full px-2.5 py-0.5 text-[11px] font-bold capitalize ring-1 ring-inset", PRIORITY[b.priority])} title={b.priority_reason}>
@@ -66,8 +66,8 @@ export function LeadBriefCard({ lead }: { lead: Lead }) {
       ) : b ? (
         <div className="space-y-4">
           <p className="text-sm leading-relaxed text-stone-800">{b.snapshot}</p>
-          <div className="rounded-xl bg-ink-950 p-3 text-sm text-white">
-            <p className="mb-1 text-xs font-bold text-brand-400">Lead with this</p>
+          <div className="rounded-xl border-l-4 border-brand-500 bg-brand-50/60 px-4 py-3 text-sm text-stone-800">
+            <p className="mb-1 text-xs font-bold text-brand-800">Lead with this</p>
             {b.recommended_pitch}
           </div>
           <p className="text-sm">
@@ -113,11 +113,11 @@ export function LeadBriefCard({ lead }: { lead: Lead }) {
           <Globe className="size-3.5" /> Company website (optional, for B2B leads)
         </label>
         <input id={`site-${lead.id}`} className="input py-2" placeholder="example.com" value={site} onChange={(e) => setWebsite(e.target.value)} maxLength={300} />
-        <button className="btn-jade w-full" disabled={!ready || gen.isPending} onClick={run}>
-          {gen.isPending ? <Loader2 className="size-4 animate-spin" /> : b ? <RefreshCw className="size-4" /> : <Sparkles className="size-4" />}
-          {gen.isPending ? (site.trim() ? "Researching website…" : "Writing brief…") : b ? "Refresh brief" : "Create AI brief"}
+        <button className="btn-primary w-full" disabled={!ready || gen.isPending} onClick={run}>
+          {gen.isPending ? <Loader2 className="size-4 animate-spin" /> : b ? <RefreshCw className="size-4" /> : <FileText className="size-4" />}
+          {gen.isPending ? (site.trim() ? "Researching website…" : "Writing brief…") : b ? "Refresh brief" : "Create brief"}
         </button>
-        {ai.data && !ready && <p className="text-xs text-amber-700">Add GEMINI_API_KEY in backend/.env to enable.</p>}
+        {ai.data && !ready && <p className="text-xs text-amber-700">Not set up yet: add GEMINI_API_KEY in backend/.env.</p>}
       </div>
     </div>
   );

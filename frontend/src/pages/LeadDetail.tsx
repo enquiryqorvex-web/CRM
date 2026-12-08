@@ -1,18 +1,17 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import {
-  ArrowLeft,
-  CalendarClock,
   Check,
+  ChevronRight,
   Clock,
   Mail,
+  MapPin,
   MessageCircle,
   Pencil,
   Phone,
   RefreshCw,
   StickyNote,
   Trash2,
-  UserRound,
 } from "lucide-react";
 import { toast } from "sonner";
 import { LeadContactBar } from "@/components/LeadContactBar";
@@ -20,14 +19,16 @@ import { LogCallPanel } from "@/components/LogCallPanel";
 import { CallIntelligence } from "@/components/CallIntelligence";
 import { LiveCallCoach } from "@/components/LiveCallCoach";
 import { LeadBriefCard } from "@/components/LeadBriefCard";
-import { Avatar, Modal, PageLoader, ScoreBadge, Spinner, StagePill } from "@/components/ui";
+import { Avatar, Modal, PageLoader, ScoreBadge } from "@/components/ui";
 import { api, errorMessage, type Activity, type Lead, type Stage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { LOST_REASONS, OUTCOME_LABEL, STAGES } from "@/lib/constants";
 import { cn, dateTime, duration, inr, phoneDisplay, relTime } from "@/lib/format";
-import { useActivities, useLead, useUpdateLead, useUsers } from "@/lib/queries";
+import { useActivities, useLead, useLeadCalls, useUpdateLead, useUsers } from "@/lib/queries";
 import { useQueryClient } from "@tanstack/react-query";
-import { CustomFieldInputs, CustomFieldList } from "@/components/CustomFields";
+import { CustomFieldList } from "@/components/CustomFields";
+import { EditLeadModal } from "@/components/EditLeadModal";
+import { TemperaturePill } from "@/components/Temperature";
 
 const ACT_ICON = { call: Phone, note: StickyNote, whatsapp: MessageCircle, email: Mail, stage_change: RefreshCw, system: Clock };
 const ACT_TONE = {
@@ -57,37 +58,46 @@ function StageStepper({ lead }: { lead: Lead }) {
 
   return (
     <>
-      <div className="flex flex-wrap items-center gap-2">
-        {/* Phones: all six stages visible as a 3x2 grid instead of a hidden sideways scroll. */}
-        <div className="grid w-full grid-cols-3 gap-0.5 rounded-xl bg-stone-100 p-1 md:flex md:w-auto md:min-w-0 md:flex-1 md:overflow-x-auto">
+      <div className="flex flex-wrap items-stretch gap-3">
+        {/* Each stage is a segment of one progress bar; phones get a 3x2 grid. */}
+        <div className="grid min-w-0 flex-1 grid-cols-3 gap-x-1.5 gap-y-3 md:flex">
           {flow.map((s, i) => {
-            const done = lead.stage !== "lost" && i <= idx;
+            const current = s.key === lead.stage;
+            const done = lead.stage !== "lost" && i < idx;
             return (
               <button
                 key={s.key}
                 disabled={update.isPending}
-                onClick={() => s.key !== lead.stage && move(s.key)}
-                title={s.label}
-                className={cn(
-                  "truncate whitespace-nowrap rounded-lg px-2 py-2 text-xs font-semibold transition md:flex-1 md:px-3",
-                  s.key === lead.stage
-                    ? s.key === "won"
-                      ? "bg-emerald-600 text-white shadow-sm"
-                      : "bg-ink-950 text-white shadow-sm"
-                    : done
-                      ? "text-brand-700 hover:bg-white/70"
-                      : "text-stone-500 hover:bg-white/70 hover:text-stone-700",
-                )}
+                onClick={() => !current && move(s.key)}
+                title={current ? s.label : `Move to ${s.label}`}
+                className="group min-w-0 text-left md:flex-1"
               >
-                {done && s.key !== lead.stage && <Check className="mr-1 inline size-3" />}
-                {s.label}
+                <span
+                  className={cn(
+                    "block h-1.5 rounded-full transition-colors",
+                    current ? (s.key === "won" ? "bg-emerald-500" : "bg-ink-950") : done ? "bg-brand-500" : "bg-stone-200 group-hover:bg-stone-300",
+                    lead.stage === "lost" && "bg-stone-200",
+                  )}
+                />
+                <span
+                  className={cn(
+                    "mt-2 flex items-center gap-1 truncate text-xs",
+                    current ? "font-bold text-stone-900" : done ? "font-medium text-brand-700" : "text-stone-400 group-hover:text-stone-600",
+                  )}
+                >
+                  {done && <Check className="size-3 shrink-0" strokeWidth={3} />}
+                  {s.label}
+                </span>
               </button>
             );
           })}
         </div>
         <button
           onClick={() => (lead.stage === "lost" ? move("contacted") : setLostOpen(true))}
-          className={cn("btn w-full px-3 py-2 text-xs md:w-auto", lead.stage === "lost" ? "bg-rose-600 text-white" : "border border-rose-200 bg-white text-rose-600 hover:bg-rose-50")}
+          className={cn(
+            "btn w-full self-center px-3 py-1.5 text-xs md:w-auto",
+            lead.stage === "lost" ? "bg-rose-600 text-white hover:bg-rose-700" : "text-stone-500 hover:bg-rose-50 hover:text-rose-600",
+          )}
         >
           {lead.stage === "lost" ? "Lost · Reopen" : "Mark lost"}
         </button>
@@ -120,80 +130,6 @@ function StageStepper({ lead }: { lead: Lead }) {
         </div>
       </Modal>
     </>
-  );
-}
-
-function EditLeadModal({ lead, open, onClose }: { lead: Lead; open: boolean; onClose: () => void }) {
-  const update = useUpdateLead();
-  const [f, setF] = useState({
-    name: lead.name,
-    phone: lead.phone ?? "",
-    email: lead.email ?? "",
-    company: lead.company ?? "",
-    city: lead.city ?? "",
-    source: lead.source ?? "",
-    requirement: lead.requirement ?? "",
-    budget: lead.budget ?? "",
-    deal_value: lead.deal_value ? String(lead.deal_value / 100000) : "",
-  });
-  const [custom, setCustom] = useState<Record<string, string>>(lead.custom_fields ?? {});
-  const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF((s) => ({ ...s, [k]: e.target.value }));
-
-  async function submit(e: FormEvent) {
-    e.preventDefault();
-    try {
-      await update.mutateAsync({
-        id: lead.id,
-        name: f.name.trim(),
-        phone: f.phone.trim() || null,
-        email: f.email.trim() || null,
-        company: f.company.trim() || null,
-        city: f.city.trim() || null,
-        source: f.source.trim() || null,
-        requirement: f.requirement.trim() || null,
-        budget: f.budget.trim() || null,
-        deal_value: f.deal_value ? parseFloat(f.deal_value) * 100000 : 0,
-        custom_fields: custom,
-      });
-      toast.success("Lead updated");
-      onClose();
-    } catch (err) {
-      toast.error(errorMessage(err));
-    }
-  }
-
-  const fields: [keyof typeof f, string, string?][] = [
-    ["name", "Full name"],
-    ["phone", "Mobile"],
-    ["email", "Email"],
-    ["company", "Company"],
-    ["city", "City"],
-    ["source", "Source"],
-    ["budget", "Budget"],
-    ["deal_value", "Deal value (₹ Lakhs)"],
-  ];
-  return (
-    <Modal open={open} onClose={onClose} title="Edit lead" width="max-w-2xl">
-      <form onSubmit={submit} className="grid gap-4 sm:grid-cols-2">
-        {fields.map(([k, label]) => (
-          <div key={k}>
-            <label className="label" htmlFor={`e-${k}`}>{label}</label>
-            <input id={`e-${k}`} className="input" value={f[k]} onChange={set(k)} required={k === "name"} />
-          </div>
-        ))}
-        <div className="sm:col-span-2">
-          <label className="label" htmlFor="e-req">Requirement</label>
-          <textarea id="e-req" rows={2} className="input resize-none" value={f.requirement} onChange={set("requirement")} />
-        </div>
-        <CustomFieldInputs idPrefix="e" values={custom} onChange={setCustom} />
-        <div className="flex justify-end gap-2 sm:col-span-2">
-          <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
-          <button className="btn-primary" disabled={update.isPending}>
-            {update.isPending && <Spinner className="size-4 text-white" />} Save changes
-          </button>
-        </div>
-      </form>
-    </Modal>
   );
 }
 
@@ -235,20 +171,37 @@ function Timeline({ items }: { items: Activity[] }) {
   );
 }
 
+type Tab = "activity" | "calls" | "coach" | "brief";
+
+function Detail({ label, children, wide }: { label: string; children: React.ReactNode; wide?: boolean }) {
+  return (
+    <div className={cn("py-2.5", wide ? "" : "flex items-baseline justify-between gap-4")}>
+      <dt className="shrink-0 text-xs text-stone-500">{label}</dt>
+      <dd className={cn("min-w-0 text-sm font-medium text-stone-800", wide ? "mt-1 whitespace-pre-wrap" : "truncate text-right")}>{children}</dd>
+    </div>
+  );
+}
+
 export default function LeadDetailPage() {
   const id = Number(useParams().id);
   const { user, isManager } = useAuth();
   const lead = useLead(id);
   const acts = useActivities(id);
+  const callList = useLeadCalls(id);
   const users = useUsers();
   const update = useUpdateLead();
   const navigate = useNavigate();
   const qc = useQueryClient();
   const [editing, setEditing] = useState(false);
+  const [composing, setComposing] = useState(false);
   const { hash } = useLocation();
-  // Links like /leads/12#ai jump straight to Call Intelligence.
+  const [tab, setTab] = useState<Tab>(hash === "#ai" ? "calls" : "activity");
+  // Links like /leads/12#ai jump straight to the call review.
   useEffect(() => {
-    if (hash === "#ai" && lead.data) document.getElementById("ai")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (hash === "#ai" && lead.data) {
+      setTab("calls");
+      document.getElementById("lead-tabs")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
   }, [hash, lead.data]);
 
   if (lead.isLoading) return <PageLoader />;
@@ -262,6 +215,9 @@ export default function LeadDetailPage() {
   const l = lead.data;
   const calls = acts.data?.filter((a) => a.type === "call") ?? [];
   const talk = calls.reduce((s, a) => s + (a.duration_sec ?? 0), 0);
+  const recordings = callList.data ?? [];
+  const toReview = recordings.filter((c) => c.status === "ready").length;
+  const overdue = !!l.next_followup_at && new Date(l.next_followup_at) < new Date();
 
   async function remove() {
     if (!confirm(`Delete ${l.name}? This removes all activity history.`)) return;
@@ -275,81 +231,157 @@ export default function LeadDetailPage() {
     }
   }
 
-  return (
-    <div className="space-y-6 animate-fade-in">
-      <button onClick={() => navigate(-1)} className="inline-flex items-center gap-1.5 text-sm font-medium text-stone-500 hover:text-stone-800">
-        <ArrowLeft className="size-4" /> Back
-      </button>
+  const tabs: { key: Tab; label: string; count?: number; dot?: boolean }[] = [
+    { key: "activity", label: "Activity", count: acts.data?.length },
+    { key: "calls", label: "Call recordings", count: recordings.length || undefined, dot: toReview > 0 },
+    { key: "coach", label: "Live coach" },
+    { key: "brief", label: "Pre-call brief" },
+  ];
 
-      <div className="card p-6">
-        <div className="flex flex-wrap items-start gap-4">
+  return (
+    <div className="animate-fade-in space-y-5">
+      <nav className="flex items-center gap-1 text-sm text-stone-500">
+        <Link to="/leads" className="font-medium hover:text-stone-800">Leads</Link>
+        <ChevronRight className="size-3.5 text-stone-300" />
+        <span className="truncate font-medium text-stone-800">{l.name}</span>
+      </nav>
+
+      {/* Header */}
+      <div className="card">
+        <div className="flex flex-wrap items-start gap-4 p-6 pb-5">
           <Avatar name={l.name} size="lg" />
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-2xl font-bold tracking-tight text-stone-900">{l.name}</h1>
+              {l.temperature && <TemperaturePill value={l.temperature} />}
               <ScoreBadge score={l.score} />
-              <StagePill stage={l.stage} />
-              {l.tags.map((t) => (
-                <span key={t} className="rounded-full bg-rose-50 px-2 py-0.5 text-xs font-semibold text-rose-600">#{t}</span>
+              {l.tags.filter((t) => !(t === "hot" && l.temperature === "hot")).map((t) => (
+                <span key={t} className="rounded-full bg-stone-100 px-2 py-0.5 text-xs font-semibold text-stone-600">#{t}</span>
               ))}
             </div>
-            <p className="mt-1 flex flex-wrap gap-x-2 text-sm text-stone-500">
-              <span className="whitespace-nowrap font-semibold text-stone-700 tabular-nums">{phoneDisplay(l.phone)}</span>
-              {l.email && <span className="min-w-0 break-all">· {l.email}</span>}
-              {l.city && <span className="whitespace-nowrap">· {l.city}</span>}
-            </p>
-            <p className="mt-0.5 text-xs text-stone-400">
-              Added {relTime(l.created_at)} via {l.source ?? "unknown"}
+            <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-sm text-stone-600">
+              <span className="inline-flex items-center gap-1.5 whitespace-nowrap font-semibold tabular-nums text-stone-800">
+                <Phone className="size-3.5 text-stone-400" /> {phoneDisplay(l.phone)}
+              </span>
+              {l.email && (
+                <a href={`mailto:${l.email}`} className="inline-flex min-w-0 items-center gap-1.5 break-all hover:text-brand-700">
+                  <Mail className="size-3.5 shrink-0 text-stone-400" /> {l.email}
+                </a>
+              )}
+              {l.city && (
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                  <MapPin className="size-3.5 text-stone-400" /> {l.city}
+                </span>
+              )}
+            </div>
+            <p className="mt-1.5 text-xs text-stone-400">
+              Added {relTime(l.created_at)}
+              {l.source && <> from <span className="font-medium text-stone-500">{l.source}</span></>}
               {l.lost_reason && l.stage === "lost" && <span className="font-semibold text-rose-600"> · Lost: {l.lost_reason}</span>}
             </p>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <LeadContactBar lead={l} from={user?.name} />
-            <button className="btn-outline px-3" onClick={() => setEditing(true)} title="Edit lead">
+          <div className="flex w-full gap-2 sm:w-auto">
+            <LeadContactBar lead={l} from={user?.name} className="flex flex-1 gap-2 max-sm:[&>a]:flex-1 max-sm:[&>a]:px-3 sm:flex-none" />
+            <button className="btn-outline px-3" onClick={() => setEditing(true)} title="Edit lead" aria-label="Edit lead">
               <Pencil className="size-4" />
             </button>
             {isManager && (
-              <button className="btn-outline px-3 text-rose-600 hover:bg-rose-50" onClick={remove} title="Delete lead">
+              <button className="btn-outline px-3 text-stone-500 hover:bg-rose-50 hover:text-rose-600" onClick={remove} title="Delete lead" aria-label="Delete lead">
                 <Trash2 className="size-4" />
               </button>
             )}
           </div>
         </div>
-        <div className="mt-6">
+        <div className="border-t border-stone-100 px-6 py-4">
           <StageStepper lead={l} />
         </div>
       </div>
 
-      <LiveCallCoach lead={l} />
+      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_360px]">
+        {/* Main: tabs */}
+        <div id="lead-tabs" className="card min-w-0 scroll-mt-6">
+          <div className="flex gap-1 overflow-x-auto border-b border-stone-100 px-3" role="tablist">
+            {tabs.map((t) => (
+              <button
+                key={t.key}
+                role="tab"
+                aria-selected={tab === t.key}
+                onClick={() => setTab(t.key)}
+                className={cn(
+                  "relative inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap px-3 py-3.5 text-sm font-semibold transition-colors",
+                  tab === t.key ? "text-stone-900" : "text-stone-500 hover:text-stone-800",
+                )}
+              >
+                {t.label}
+                {t.count != null && t.count > 0 && (
+                  <span className={cn("rounded-full px-1.5 text-[11px] tabular-nums", tab === t.key ? "bg-stone-900 text-white" : "bg-stone-100 text-stone-500")}>{t.count}</span>
+                )}
+                {t.dot && <span className="size-1.5 rounded-full bg-amber-500" title="Waiting for your review" />}
+                {tab === t.key && <span className="absolute inset-x-3 -bottom-px h-0.5 rounded-full bg-stone-900" />}
+              </button>
+            ))}
+          </div>
 
-      <CallIntelligence lead={l} />
-
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-[320px_minmax(0,1fr)_400px]">
-        {/* Details */}
-        <div className="space-y-6">
-          <div className="card p-5">
-            <h3 className="mb-4 text-sm font-bold text-stone-900">Deal details</h3>
-            <dl className="space-y-3.5 text-sm">
-              {[
-                ["Deal value", inr(l.deal_value)],
-                ["Budget", l.budget ?? "—"],
-                ["Requirement", l.requirement ?? "—"],
-                ["Company", l.company ?? "—"],
-                ["Next follow-up", l.next_followup_at ? dateTime(l.next_followup_at) : "Not scheduled"],
-                ["Last contact", relTime(l.last_contacted_at)],
-                ["Calls", `${calls.length} · ${duration(talk)} talk time`],
-              ].map(([k, v]) => (
-                <div key={k}>
-                  <dt className="text-xs text-stone-500">{k}</dt>
-                  <dd className={cn("font-medium text-stone-800", k === "Next follow-up" && l.next_followup_at && new Date(l.next_followup_at) < new Date() && "text-rose-600")}>{v}</dd>
+          {/* Panels stay mounted so a live call or a half-written note survives a tab switch. */}
+          <div className={cn("p-5 sm:p-6", tab !== "activity" && "hidden")}>
+            {composing ? (
+              <div className="rounded-xl border border-stone-200 bg-stone-50/50 p-4 sm:p-5">
+                <div className="mb-3 flex items-center justify-between">
+                  <p className="text-sm font-semibold text-stone-900">Log activity</p>
+                  <button className="text-xs font-semibold text-stone-500 hover:text-stone-800" onClick={() => setComposing(false)}>Cancel</button>
                 </div>
-              ))}
-              <div>
-                <dt className="mb-1 flex items-center gap-1 text-xs text-stone-500"><UserRound className="size-3" /> Owner</dt>
+                <LogCallPanel lead={l} onDone={() => setComposing(false)} />
+              </div>
+            ) : (
+              <button
+                onClick={() => setComposing(true)}
+                className="flex w-full items-center gap-3 rounded-xl border border-stone-200 px-4 py-3 text-left text-sm text-stone-400 transition hover:border-stone-300 hover:bg-stone-50/60"
+              >
+                <Avatar name={user?.name ?? "Me"} size="sm" />
+                <span className="flex-1">Log a call, note or WhatsApp…</span>
+                <span className="hidden items-center gap-3 text-stone-400 sm:flex">
+                  <Phone className="size-4" /> <StickyNote className="size-4" /> <MessageCircle className="size-4" />
+                </span>
+              </button>
+            )}
+            <div className="mt-7">
+              {acts.isLoading ? <PageLoader /> : <Timeline items={acts.data ?? []} />}
+            </div>
+          </div>
+          <div className={cn("p-5 sm:p-6", tab !== "calls" && "hidden")}>
+            <CallIntelligence lead={l} bare />
+          </div>
+          <div className={cn("p-5 sm:p-6", tab !== "coach" && "hidden")}>
+            <LiveCallCoach lead={l} bare />
+          </div>
+          <div className={cn("p-5 sm:p-6", tab !== "brief" && "hidden")}>
+            <LeadBriefCard lead={l} bare />
+          </div>
+        </div>
+
+        {/* Sidebar */}
+        <aside className="space-y-5 lg:sticky lg:top-6">
+          <div className="card p-5">
+            <h3 className="mb-1 flex items-center justify-between text-sm font-bold text-stone-900">
+              About this deal
+              <button className="text-xs font-semibold text-stone-500 hover:text-brand-700" onClick={() => setEditing(true)}>Edit</button>
+            </h3>
+            <dl className="divide-y divide-stone-100">
+              <Detail label="Deal value">{l.deal_value ? inr(l.deal_value) : <span className="text-stone-400">—</span>}</Detail>
+              <Detail label="Budget">{l.budget ?? <span className="text-stone-400">—</span>}</Detail>
+              <Detail label="Company">{l.company ?? <span className="text-stone-400">—</span>}</Detail>
+              <Detail label="Next follow-up">
+                <span className={cn(overdue && "text-rose-600")}>{l.next_followup_at ? dateTime(l.next_followup_at) : <span className="text-stone-400">Not set</span>}</span>
+              </Detail>
+              <Detail label="Last contact">{l.last_contacted_at ? relTime(l.last_contacted_at) : <span className="text-stone-400">Never</span>}</Detail>
+              <Detail label="Calls">{calls.length ? `${calls.length} · ${duration(talk)}` : <span className="text-stone-400">None yet</span>}</Detail>
+              <div className="flex items-center justify-between gap-4 py-2.5">
+                <dt className="text-xs text-stone-500">Owner</dt>
                 {isManager ? (
                   <select
-                    className="input py-2"
+                    className="min-w-0 max-w-[60%] cursor-pointer truncate rounded-lg border-0 bg-transparent py-1 pl-2 pr-7 text-right text-sm font-medium text-stone-800 hover:bg-stone-50 focus:ring-2 focus:ring-brand-500"
                     value={l.owner_id ?? ""}
+                    aria-label="Owner"
                     onChange={async (e) => {
                       try {
                         await update.mutateAsync({ id: l.id, owner_id: e.target.value ? Number(e.target.value) : null });
@@ -365,37 +397,20 @@ export default function LeadDetailPage() {
                     ))}
                   </select>
                 ) : (
-                  <dd className="font-medium text-stone-800">{l.owner_name ?? "Unassigned"}</dd>
+                  <dd className="text-sm font-medium text-stone-800">{l.owner_name ?? "Unassigned"}</dd>
                 )}
               </div>
+              {l.requirement && <Detail label="Requirement" wide>{l.requirement}</Detail>}
             </dl>
           </div>
           <div className="card p-5">
-            <h3 className="mb-4 flex items-center justify-between text-sm font-bold text-stone-900">
+            <h3 className="mb-3 flex items-center justify-between text-sm font-bold text-stone-900">
               Business details
-              <button className="text-xs font-semibold text-brand-700 hover:underline" onClick={() => setEditing(true)}>Edit</button>
+              <button className="text-xs font-semibold text-stone-500 hover:text-brand-700" onClick={() => setEditing(true)}>Edit</button>
             </h3>
             <CustomFieldList values={l.custom_fields} />
           </div>
-          <LeadBriefCard lead={l} />
-        </div>
-
-        {/* Timeline */}
-        <div className="card p-5">
-          <h3 className="mb-5 flex items-center justify-between text-sm font-bold text-stone-900">
-            Activity
-            <span className="text-xs font-medium text-stone-400">{acts.data?.length ?? 0} events</span>
-          </h3>
-          {acts.isLoading ? <PageLoader /> : <Timeline items={acts.data ?? []} />}
-        </div>
-
-        {/* Log */}
-        <div className="card h-fit p-5 xl:sticky xl:top-6">
-          <h3 className="mb-4 flex items-center gap-2 text-sm font-bold text-stone-900">
-            <CalendarClock className="size-4 text-brand-600" /> Log activity
-          </h3>
-          <LogCallPanel lead={l} />
-        </div>
+        </aside>
       </div>
 
       <EditLeadModal key={l.updated_at} lead={l} open={editing} onClose={() => setEditing(false)} />
