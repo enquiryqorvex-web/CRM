@@ -320,7 +320,7 @@ class LeaveRequest(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
     user: Mapped[User] = relationship(foreign_keys=[user_id])
-    approvals: Mapped[list[LeaveApproval]] = relationship(cascade="all, delete-orphan", order_by="LeaveApproval.id")
+    approvals: Mapped[list["LeaveApproval"]] = relationship(cascade="all, delete-orphan", order_by="LeaveApproval.id")
 
 
 class LeaveApproval(Base):
