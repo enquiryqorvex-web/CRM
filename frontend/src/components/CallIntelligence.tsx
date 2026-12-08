@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
   ArrowRight,
@@ -23,11 +23,13 @@ import {
   XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
-import { api, errorMessage, PROCESSING, type CallAnalysis, type CallInsights, type Lead } from "@/lib/api";
+import { api, errorMessage, PROCESSING, type CallAnalysis, type CallInsights, type Lead, type LeadFieldDef } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { OUTCOME_LABEL } from "@/lib/constants";
 import { cn, dateTime, duration, fromLocalInput, inr, relTime, toLocalInput } from "@/lib/format";
-import { useAIStatus, useApplyCall, useDeleteCall, useLeadCalls, useRetryCall, useUploadCall } from "@/lib/queries";
+import { useAIStatus, useApplyCall, useDeleteCall, useLeadCalls, useLeadFields, useRetryCall, useUploadCall } from "@/lib/queries";
+import { CustomFieldInput } from "./CustomFields";
+import { TemperaturePill } from "./Temperature";
 import { StagePill } from "./ui";
 
 /* ------------------------------------------------------------------ upload */
@@ -122,8 +124,8 @@ function UploadBox({ lead, disabled }: { lead: Lead; disabled: boolean }) {
           <label className="flex cursor-pointer items-start gap-2.5 rounded-xl bg-stone-50 p-3 text-xs text-stone-600">
             <input type="checkbox" className="mt-0.5 size-4 accent-brand-600" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
             <span>
-              <b className="text-stone-800">The customer was informed and agreed that this call is recorded.</b> Required under India's DPDP Act before AI can
-              process a recording.
+              <b className="text-stone-800">The customer was informed and agreed that this call is recorded.</b> Required under India's DPDP Act before a recording can
+              be processed.
             </span>
           </label>
         </>
@@ -138,8 +140,8 @@ function UploadBox({ lead, disabled }: { lead: Lead; disabled: boolean }) {
       )}
 
       <button className="btn-jade w-full py-3" disabled={!canSubmit} onClick={submit}>
-        {upload.isPending ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
-        {upload.isPending ? "Uploading…" : "Analyse with AI"}
+        {upload.isPending ? <Loader2 className="size-4 animate-spin" /> : <AudioLines className="size-4" />}
+        {upload.isPending ? "Uploading…" : "Analyse call"}
       </button>
     </div>
   );
@@ -268,54 +270,88 @@ function WhatsAppDraft({ lead, text }: { lead: Lead; text: string }) {
   );
 }
 
-/** The heart of the feature: AI suggests, the rep ticks what's right, one click updates the CRM. */
+const CORE_LABELS: Record<string, string> = { name: "Name", email: "Email", company: "Company", city: "City", requirement: "Requirement", budget: "Budget" };
+
+function Row({ k, label, children, checked, onTick }: { k: string; label: ReactNode; children: ReactNode; checked: Record<string, boolean>; onTick: (k: string, on: boolean) => void }) {
+  return (
+    <li className={cn("flex items-start gap-3 py-3 transition-opacity", !checked[k] && "opacity-55")}>
+      <input type="checkbox" aria-label={`Apply ${k}`} className="mt-1 size-4 accent-brand-600" checked={!!checked[k]} onChange={(e) => onTick(k, e.target.checked)} />
+      <div className="min-w-0 flex-1">
+        <p className="text-xs font-semibold text-stone-500">{label}</p>
+        {children}
+      </div>
+    </li>
+  );
+}
+
+interface FieldRow {
+  key: string; // name / email / company / city / requirement / budget / "cf:<key>"
+  label: string;
+  current: string;
+  suggested: string;
+  evidence?: string;
+  def?: LeadFieldDef;
+}
+
+/** The heart of the feature: AI suggests, the rep checks/edits each value, one click updates the CRM. */
 function Suggestions({ call, ins, lead }: { call: CallAnalysis; ins: CallInsights; lead: Lead }) {
   const apply = useApplyCall(lead.id);
-  const rows = useMemo(() => {
-    const list: { key: "requirement" | "budget" | "deal_value" | "stage"; label: string; from: React.ReactNode; to: React.ReactNode }[] = [];
-    if (ins.requirement && ins.requirement !== lead.requirement)
-      list.push({ key: "requirement", label: "Requirement", from: lead.requirement || "—", to: ins.requirement });
-    if (ins.budget && ins.budget !== lead.budget) list.push({ key: "budget", label: "Budget", from: lead.budget || "—", to: ins.budget });
-    if (ins.budget_value_inr && ins.budget_value_inr !== lead.deal_value)
-      list.push({ key: "deal_value", label: "Deal value", from: lead.deal_value ? inr(lead.deal_value) : "—", to: inr(ins.budget_value_inr) });
-    if (ins.suggested_stage && ins.suggested_stage !== lead.stage)
-      list.push({
-        key: "stage",
-        label: "Stage",
-        from: <StagePill stage={lead.stage} />,
-        to: (
-          <span className="inline-flex flex-wrap items-center gap-1.5">
-            <StagePill stage={ins.suggested_stage} />
-            {ins.lost_reason && <span className="text-xs font-semibold text-rose-600">({ins.lost_reason})</span>}
-          </span>
-        ),
-      });
-    return list;
-  }, [ins, lead]);
+  const defs = useLeadFields().data?.fields;
 
-  const [checked, setChecked] = useState<Record<string, boolean>>(() => Object.fromEntries(rows.map((r) => [r.key, true])));
+  // Lead fields the call gave values for, even ones that already have data (the rep approves each).
+  const fieldRows = useMemo(() => {
+    const list: FieldRow[] = [];
+    const add = (key: string, suggested: string | null | undefined, evidence?: string) => {
+      const current = key.startsWith("cf:") ? (lead.custom_fields?.[key.slice(3)] ?? "") : String((lead as unknown as Record<string, unknown>)[key] ?? "");
+      if (!suggested || suggested.trim() === current.trim() || list.some((r) => r.key === key)) return;
+      const def = key.startsWith("cf:") ? defs?.find((d) => d.key === key.slice(3)) : undefined;
+      list.push({ key, label: def?.label ?? CORE_LABELS[key] ?? key.replace(/^cf:/, "").replace(/_/g, " "), current, suggested, evidence, def });
+    };
+    for (const u of ins.field_updates ?? []) add(u.field, u.value, u.evidence);
+    add("requirement", ins.requirement);
+    add("budget", ins.budget);
+    return list;
+  }, [ins, lead, defs]);
+
+  const temp = ins.interest_level === "not_interested" ? null : ins.interest_level;
+  const showTemp = !!temp && temp !== lead.temperature;
+  const showValue = !!ins.budget_value_inr && ins.budget_value_inr !== lead.deal_value;
+  const showStage = !!ins.suggested_stage && ins.suggested_stage !== lead.stage;
+
+  const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(fieldRows.map((r) => [r.key, r.suggested])));
+  const [checked, setChecked] = useState<Record<string, boolean>>(() => ({
+    ...Object.fromEntries(fieldRows.map((r) => [r.key, true])),
+    deal_value: true,
+    stage: true,
+    temperature: true,
+  }));
+  const tick = (k: string, on: boolean) => setChecked((c) => ({ ...c, [k]: on }));
   const closing = ins.suggested_stage === "won" || ins.suggested_stage === "lost";
   const [useFollowup, setUseFollowup] = useState(!!ins.followup_at_utc && !closing);
   const [followup, setFollowup] = useState(ins.followup_at_utc ? toLocalInput(ins.followup_at_utc) : "");
-  const [hot, setHot] = useState(ins.interest_level === "hot" && !lead.tags.includes("hot"));
   const [notes, setNotes] = useState("");
-  const willClose = checked.stage && closing;
+  const willClose = showStage && checked.stage && closing;
+  const replacing = fieldRows.filter((r) => checked[r.key] && r.current).length;
 
   async function submit() {
     if (useFollowup && !willClose && (!followup || new Date(followup) <= new Date())) {
       toast.error("Pick a follow-up time in the future, or untick it");
       return;
     }
+    const field_values: Record<string, string> = {};
+    for (const r of fieldRows) {
+      const v = (values[r.key] ?? "").trim();
+      if (checked[r.key] && v) field_values[r.key] = v;
+    }
     try {
       await apply.mutateAsync({
         id: call.id,
-        apply_requirement: !!checked.requirement,
-        apply_budget: !!checked.budget,
-        apply_deal_value: !!checked.deal_value,
-        apply_stage: !!checked.stage,
+        field_values,
+        apply_deal_value: showValue && !!checked.deal_value,
+        apply_stage: showStage && !!checked.stage,
         apply_followup: useFollowup && !willClose,
         followup_override: useFollowup && !willClose && followup ? fromLocalInput(followup) : null,
-        mark_hot: hot,
+        temperature: showTemp && checked.temperature ? temp : null,
         notes: notes.trim() || null,
       });
       toast.success("CRM updated from the call", { description: "Call logged with the AI summary." });
@@ -324,34 +360,95 @@ function Suggestions({ call, ins, lead }: { call: CallAnalysis; ins: CallInsight
     }
   }
 
+  const row = { checked, onTick: tick };
+
   return (
     <div className="rounded-2xl border-2 border-brand-200 bg-white p-5">
       <p className="flex items-center gap-2 text-sm font-bold text-stone-900">
         <Sparkles className="size-4 text-brand-600" /> Suggested CRM updates
       </p>
-      <p className="mt-0.5 text-xs text-stone-500">Untick anything the AI got wrong. Nothing changes until you click Apply.</p>
-      <ul className="mt-4 divide-y divide-stone-100">
-        {rows.map((r) => (
-          <li key={r.key} className="flex items-start gap-3 py-3">
-            <input
-              type="checkbox"
-              aria-label={`Apply ${r.label}`}
-              className="mt-1 size-4 accent-brand-600"
-              checked={!!checked[r.key]}
-              onChange={(e) => setChecked((c) => ({ ...c, [r.key]: e.target.checked }))}
-            />
-            <div className="min-w-0 flex-1">
-              <p className="text-xs font-semibold text-stone-500">{r.label}</p>
-              <div className="mt-1 flex flex-wrap items-center gap-2 text-sm">
-                <span className="text-stone-400 line-through decoration-stone-300">{r.from}</span>
-                <ArrowRight className="size-3.5 shrink-0 text-stone-400" />
-                <span className="font-semibold text-stone-900">{r.to}</span>
-              </div>
+      <p className="mt-0.5 text-xs text-stone-500">Check each value, fix it if needed, untick anything wrong. Nothing changes until you click Apply.</p>
+
+      {fieldRows.length > 0 && (
+        <>
+          <p className="mt-4 text-[11px] font-bold uppercase tracking-wider text-stone-400">Lead details from the call</p>
+          <ul className="divide-y divide-stone-100">
+            {fieldRows.map((r) => {
+              const id = `cf-apply-${call.id}-${r.key}`;
+              const set = (v: string) => setValues((x) => ({ ...x, [r.key]: v }));
+              return (
+                <Row
+                  key={r.key}
+                  {...row}
+                  k={r.key}
+                  label={
+                    <span className="inline-flex flex-wrap items-center gap-1.5">
+                      <label htmlFor={id}>{r.label}</label>
+                      {r.current ? (
+                        <span className="rounded bg-amber-50 px-1.5 py-px text-[10px] font-bold text-amber-700 ring-1 ring-inset ring-amber-200">REPLACES</span>
+                      ) : (
+                        <span className="rounded bg-brand-50 px-1.5 py-px text-[10px] font-bold text-brand-700 ring-1 ring-inset ring-brand-200">NEW</span>
+                      )}
+                    </span>
+                  }
+                >
+                  <div className="mt-1.5 grid items-center gap-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1.4fr)]">
+                    <span className="truncate text-sm text-stone-400" title={r.current}>
+                      <span className={cn(r.current && "line-through decoration-stone-300")}>{r.current || "Empty"}</span>
+                    </span>
+                    <ArrowRight className="hidden size-3.5 text-stone-400 sm:block" />
+                    {r.def ? (
+                      <CustomFieldInput id={id} field={r.def} value={values[r.key] ?? ""} onChange={set} />
+                    ) : (
+                      <input
+                        id={id}
+                        className="input bg-white py-1.5 text-sm font-semibold text-stone-900"
+                        value={values[r.key] ?? ""}
+                        onChange={(e) => set(e.target.value)}
+                        disabled={!checked[r.key]}
+                      />
+                    )}
+                  </div>
+                  {r.evidence && <p className="mt-1 text-[11px] italic text-stone-400">“{r.evidence}”</p>}
+                </Row>
+              );
+            })}
+          </ul>
+        </>
+      )}
+
+      <p className="mt-4 text-[11px] font-bold uppercase tracking-wider text-stone-400">Deal</p>
+      <ul className="divide-y divide-stone-100">
+        {showTemp && (
+          <Row {...row} k="temperature" label="Lead type">
+            <div className="mt-1 flex flex-wrap items-center gap-2 text-sm">
+              {lead.temperature ? <TemperaturePill value={lead.temperature} /> : <span className="text-stone-400">Not set</span>}
+              <ArrowRight className="size-3.5 shrink-0 text-stone-400" />
+              <TemperaturePill value={temp} />
             </div>
-          </li>
-        ))}
+          </Row>
+        )}
+        {showValue && (
+          <Row {...row} k="deal_value" label="Deal value">
+            <div className="mt-1 flex flex-wrap items-center gap-2 text-sm">
+              <span className="text-stone-400 line-through decoration-stone-300">{lead.deal_value ? inr(lead.deal_value) : "—"}</span>
+              <ArrowRight className="size-3.5 shrink-0 text-stone-400" />
+              <span className="font-semibold text-stone-900">{inr(ins.budget_value_inr!)}</span>
+            </div>
+          </Row>
+        )}
+        {showStage && (
+          <Row {...row} k="stage" label="Stage">
+            <div className="mt-1 flex flex-wrap items-center gap-2 text-sm">
+              <StagePill stage={lead.stage} />
+              <ArrowRight className="size-3.5 shrink-0 text-stone-400" />
+              <StagePill stage={ins.suggested_stage!} />
+              {ins.lost_reason && <span className="text-xs font-semibold text-rose-600">({ins.lost_reason})</span>}
+            </div>
+          </Row>
+        )}
         {!willClose && (
-          <li className="flex items-start gap-3 py-3">
+          <li className={cn("flex items-start gap-3 py-3", !useFollowup && "opacity-55")}>
             <input type="checkbox" aria-label="Schedule follow-up" className="mt-1 size-4 accent-brand-600" checked={useFollowup} onChange={(e) => setUseFollowup(e.target.checked)} />
             <div className="min-w-0 flex-1">
               <p className="text-xs font-semibold text-stone-500">Next follow-up {ins.followup_reason && <span className="font-normal">· {ins.followup_reason}</span>}</p>
@@ -360,18 +457,15 @@ function Suggestions({ call, ins, lead }: { call: CallAnalysis; ins: CallInsight
             </div>
           </li>
         )}
-        {ins.interest_level === "hot" && !lead.tags.includes("hot") && (
-          <li className="flex items-center gap-3 py-3">
-            <input type="checkbox" aria-label="Tag as hot" className="size-4 accent-brand-600" checked={hot} onChange={(e) => setHot(e.target.checked)} />
-            <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-rose-600">
-              <Flame className="size-4" /> Tag this lead as hot
-            </span>
-          </li>
-        )}
       </ul>
       <textarea rows={2} className="input mt-2 resize-none" placeholder="Anything to add to the call note? (optional)" value={notes} onChange={(e) => setNotes(e.target.value)} />
+      {replacing > 0 && (
+        <p className="mt-2 text-xs text-amber-700">
+          {replacing} existing {replacing === 1 ? "value" : "values"} will be replaced. The old values are kept in the call note.
+        </p>
+      )}
       <button className="btn-primary mt-4 w-full py-3" disabled={apply.isPending} onClick={submit}>
-        {apply.isPending ? <Loader2 className="size-4 animate-spin" /> : <CheckCircle2 className="size-4" />} Apply & log this call
+        {apply.isPending ? <Loader2 className="size-4 animate-spin" /> : <CheckCircle2 className="size-4" />} Approve & update lead
       </button>
     </div>
   );
@@ -613,7 +707,7 @@ function CallItem({ call, lead, defaultOpen }: { call: CallAnalysis; lead: Lead;
 
 /* ------------------------------------------------------------------ panel */
 
-export function CallIntelligence({ lead }: { lead: Lead }) {
+export function CallIntelligence({ lead, bare = false }: { lead: Lead; bare?: boolean }) {
   const ai = useAIStatus();
   const calls = useLeadCalls(lead.id);
   const llmReady = !!ai.data?.llm.configured;
@@ -621,48 +715,33 @@ export function CallIntelligence({ lead }: { lead: Lead }) {
   const firstReviewable = list.find((c) => c.status === "ready")?.id;
 
   return (
-    <section id="ai" className="card overflow-hidden">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 bg-ink-950 px-5 py-4 text-white">
-        <div className="flex items-center gap-3">
-          <span className="grid size-9 place-items-center rounded-xl bg-white/10">
-            <AudioLines className="size-5 text-brand-400" />
-          </span>
+    <section id="ai" className={cn(!bare && "card overflow-hidden")}>
+      {!bare && (
+        <div className="flex items-center gap-3 border-b border-stone-100 px-5 py-4">
+          <AudioLines className="size-4 text-brand-600" />
           <div>
-            <h3 className="text-sm font-bold">AI Call Intelligence</h3>
-            <p className="text-xs text-stone-400">Upload a call. AI extracts the details and suggests the CRM updates for you.</p>
+            <h3 className="text-sm font-bold text-stone-900">Call review</h3>
+            <p className="text-xs text-stone-500">Upload a call recording. The details are pulled out for you to check and save.</p>
           </div>
         </div>
-        {ai.data && (
-          <div className="flex flex-wrap gap-1.5 text-[11px] font-semibold">
-            <span className={cn("rounded-md px-2 py-1", ai.data.stt.configured ? "bg-white/10 text-stone-200" : "bg-amber-500/20 text-amber-300")}>
-              STT: {ai.data.stt.configured ? `Whisper ${ai.data.stt.model}` : "off"}
-            </span>
-            <span className={cn("rounded-md px-2 py-1", llmReady ? "bg-brand-500/20 text-brand-300" : "bg-amber-500/20 text-amber-300")}>
-              AI: {llmReady ? ai.data.llm.model : "not configured"}
-            </span>
-          </div>
-        )}
-      </div>
-
-      <div className="grid grid-cols-1 gap-6 p-5 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)]">
+      )}
+      <div className={cn("grid grid-cols-1 gap-6 2xl:grid-cols-[minmax(0,360px)_minmax(0,1fr)]", !bare && "p-5")}>
         <div className="space-y-4">
           {ai.data && !llmReady && (
             <div className="flex gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
               <AlertTriangle className="mt-0.5 size-4 shrink-0" />
               <p>
-                <b>AI analysis isn't set up yet.</b> {ai.data.llm.hint}
-              </p>
-            </div>
-          )}
-          {ai.data?.llm.free_tier && llmReady && (
-            <div className="flex gap-2.5 rounded-xl bg-stone-50 p-3 text-xs text-stone-600">
-              <ShieldCheck className="mt-0.5 size-4 shrink-0 text-amber-500" />
-              <p>
-                Free AI tier: Google may use uploaded content to improve its products. Use demo or test calls only, not confidential client calls.
+                <b>Call review isn't set up yet.</b> {ai.data.llm.hint}
               </p>
             </div>
           )}
           <UploadBox lead={lead} disabled={!llmReady} />
+          {ai.data?.llm.free_tier && llmReady && (
+            <p className="flex gap-1.5 text-[11px] leading-relaxed text-stone-400">
+              <ShieldCheck className="mt-px size-3.5 shrink-0" />
+              Trial plan: uploads may be used by the provider to improve its service. Use test calls, not confidential client calls.
+            </p>
+          )}
         </div>
 
         <div className="min-w-0 space-y-3">
@@ -672,10 +751,10 @@ export function CallIntelligence({ lead }: { lead: Lead }) {
             </div>
           ) : list.length === 0 ? (
             <div className="flex h-full min-h-40 flex-col items-center justify-center rounded-2xl border border-dashed border-stone-200 p-6 text-center">
-              <Sparkles className="size-6 text-brand-500" />
-              <p className="mt-2 text-sm font-semibold text-stone-800">No calls analysed for {lead.name.split(" ")[0]} yet</p>
+              <AudioLines className="size-6 text-stone-300" />
+              <p className="mt-2 text-sm font-semibold text-stone-800">No call recordings for {lead.name.split(" ")[0]} yet</p>
               <p className="mt-1 max-w-sm text-xs text-stone-500">
-                Upload the recording right after a call. You'll get the summary, budget, objections, a WhatsApp draft and suggested CRM updates.
+                Upload the recording right after a call to get the summary, budget, objections, a WhatsApp draft and the lead details to update.
               </p>
             </div>
           ) : (

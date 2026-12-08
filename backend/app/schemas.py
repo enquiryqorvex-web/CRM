@@ -5,6 +5,8 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 from app.models import ActivityType, CallOutcome, Role, Stage
 
+Temperature = Literal["hot", "warm", "cold"]
+
 
 class ORM(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -79,6 +81,7 @@ class LeadBase(BaseModel):
     deal_value: float = 0
     requirement: str | None = None
     budget: str | None = None
+    temperature: Temperature | None = None
     tags: list[str] = []
     custom_fields: dict[str, str | None] = {}
 
@@ -99,6 +102,7 @@ class LeadUpdate(BaseModel):
     deal_value: float | None = None
     requirement: str | None = None
     budget: str | None = None
+    temperature: Temperature | None = None
     tags: list[str] | None = None
     custom_fields: dict[str, str | None] | None = None
     owner_id: int | None = None
@@ -120,6 +124,7 @@ class LeadOut(ORM):
     score: int
     requirement: str | None
     budget: str | None
+    temperature: str | None = None
     lost_reason: str | None
     tags: list[str]
     custom_fields: dict[str, str | None] | None = None

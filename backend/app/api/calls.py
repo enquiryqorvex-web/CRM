@@ -24,6 +24,7 @@ from app.core.config import get_settings
 from app.core.database import utcnow
 from app.deps import DB, CurrentUser, get_lead_or_404, is_manager, scoped_leads
 from app.models import Activity, ActivityType, CallAnalysis, CallStatus, Lead, Organization, Stage, User
+from app.lead_fields import CALL_EDITABLE_CORE, call_fields, normalize_value
 from app.services import compute_score, org_tz
 
 router = APIRouter(prefix="/api", tags=["call-intelligence"])
@@ -61,6 +62,10 @@ class ApplyIn(BaseModel):
     apply_stage: bool = False
     apply_followup: bool = False
     mark_hot: bool = False
+    # Rep-approved hot / warm / cold.
+    temperature: Literal["hot", "warm", "cold"] | None = None
+    # Rep-approved field values (possibly edited): name, email, company, city, requirement, budget, or "cf:<key>".
+    field_values: dict[str, str] = {}
     # Rep may edit the suggested follow-up before applying (ISO datetime with timezone).
     followup_override: datetime | None = None
     notes: str | None = None
@@ -215,6 +220,34 @@ def retry_call(call_id: int, db: DB, user: CurrentUser, background: BackgroundTa
     return call_out(c)
 
 
+def _apply_field_values(lead: Lead, org: Organization | None, values: dict[str, str]) -> list[str]:
+    """Write the rep-approved values onto the lead. Returns 'Label: old → new' lines for the call note."""
+    if not values:
+        return []
+    known = {f["key"]: f for f in call_fields(lead, org)}
+    known |= {k: {"key": k, "label": lbl, "type": "text", "options": [], "current": getattr(lead, k) or ""} for k, (lbl, _) in CALL_EDITABLE_CORE.items()}
+    custom = dict(lead.custom_fields or {})
+    changed = []
+    for key, raw in values.items():
+        f = known.get(key)
+        if not f:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"Unknown field: {key}")
+        v = normalize_value(f, raw)
+        if v is None:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"Invalid value for {f['label']}")
+        old = str(f["current"] or "")
+        if v == old:
+            continue
+        if key.startswith("cf:"):
+            custom[key[3:]] = v
+        else:
+            setattr(lead, key, v[: CALL_EDITABLE_CORE[key][1]])
+        changed.append(f"{f['label']}: {old or '—'} → {v}")
+    if custom != (lead.custom_fields or {}):
+        lead.custom_fields = custom
+    return changed
+
+
 @router.post("/calls/{call_id}/apply", response_model=CallOut)
 def apply_call(call_id: int, body: ApplyIn, db: DB, user: CurrentUser):
     c = _get_call(db, user, call_id)
@@ -251,8 +284,16 @@ def apply_call(call_id: int, body: ApplyIn, db: DB, user: CurrentUser):
         lead.budget = ins.budget[:100]
     if body.apply_deal_value and ins.budget_value_inr:
         lead.deal_value = float(ins.budget_value_inr)
-    if body.mark_hot and "hot" not in (lead.tags or []):
-        lead.tags = [*(lead.tags or []), "hot"]
+    if body.mark_hot or body.temperature == "hot":
+        lead.temperature = "hot"
+        if "hot" not in (lead.tags or []):
+            lead.tags = [*(lead.tags or []), "hot"]
+    elif body.temperature:
+        lead.temperature = body.temperature
+
+    changed = _apply_field_values(lead, org, body.field_values)
+    if changed:
+        act.content += "\nUpdated from the call: " + "; ".join(changed)
 
     # 3. Stage (falls back to "contacted" for a connected first call, same as manual logging).
     if body.apply_stage and ins.suggested_stage:

@@ -48,6 +48,16 @@ class Settings(BaseSettings):
     # local_whisper: stays on your server, but needs a GPU to keep up live (CPU is 3-20x slower than real time).
     live_stt_provider: Literal["gemini", "local_whisper"] = "gemini"
 
+    # ---------------- Live monitoring (LiveKit) ----------------
+    # Camera + screen streams go through a LiveKit server (cloud.livekit.io or self-hosted).
+    # Leave empty to keep monitoring off; the HR settings toggle only works once these are set.
+    livekit_url: str = ""  # wss://your-project.livekit.cloud
+    livekit_api_key: str = ""
+    livekit_api_secret: str = ""
+
+    # Auto check-out + monitoring verifier loop (every minute). Tests turn it off.
+    background_jobs: bool = True
+
     # ---------------- WhatsApp (Meta Cloud API) ----------------
     meta_graph_version: str = "v23.0"
     # Public HTTPS address of this API, used for the webhook URL shown in WhatsApp Settings

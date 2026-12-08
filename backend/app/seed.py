@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 
 from app.core.database import Base, SessionLocal, engine, utcnow
 from app.core.security import hash_password
-from app.models import Activity, ActivityType, CallOutcome, Lead, Organization, Role, Stage, Task, User
+from app.models import Activity, ActivityType, Attendance, CallOutcome, Department, Lead, LeaveRequest, LeaveStatus, Organization, Role, Stage, Task, User, UserStatusLog
 from app.services import compute_score
 
 PASSWORD = "Qorvex@123"
@@ -196,6 +196,12 @@ def seed(reset: bool = False) -> None:
                 lead.last_contacted_at = now - timedelta(days=random.randint(6, 12))  # going cold
         if current in (Stage.demo, Stage.negotiation) and random.random() < 0.5:
             lead.tags = ["hot"]
+        if "hot" in lead.tags:
+            lead.temperature = "hot"
+        elif current in (Stage.interested, Stage.demo, Stage.negotiation):
+            lead.temperature = "warm"
+        elif current == Stage.contacted:
+            lead.temperature = "cold"
         lead.updated_at = lead.last_contacted_at or created
         lead.score = compute_score(lead, now)
 
@@ -221,9 +227,112 @@ def seed(reset: bool = False) -> None:
     for rep in reps:
         db.add(Task(org_id=org.id, assignee_id=rep.id, title="Send weekly site-visit list to manager",
                     due_at=now + timedelta(hours=random.randint(1, 6))))
+    seed_hr(db, org, admin, manager, reps, now)
     db.commit()
     print(f"Seeded org '{org.name}' with {n_leads} leads, {len(reps)} reps.")
     print(f"Logins (password {PASSWORD}): admin@qorvex.demo, manager@qorvex.demo, priya@qorvex.demo")
+
+
+def seed_hr(db, org, admin, manager, reps, now) -> None:
+    """Departments, HR profiles, ~3 weeks of attendance and a few leave requests.
+
+    Uses its own random generator so the CRM demo data above stays identical.
+    """
+    from datetime import date, time
+
+    rnd = random.Random(7)
+    ist = ZoneInfo("Asia/Kolkata")
+    today = now.astimezone(ist).date()
+    office = {"lat": 12.9010, "lng": 80.2279, "radius_m": 300, "label": "Sunrise Realty, OMR"}
+    org.hr_settings = {
+        "work_start": "09:30", "work_end": "18:30", "grace_min": 15, "half_day_hours": 4.5, "weekly_off": [6],
+        "holidays": [{"date": f"{today.year}-01-15", "name": "Pongal"}, {"date": f"{today.year}-08-15", "name": "Independence Day"},
+                     {"date": f"{today.year}-10-20", "name": "Deepavali"}, {"date": f"{today.year}-12-25", "name": "Christmas"}],
+        "leave_quota": {"casual": 12, "sick": 12, "earned": 15}, "require_location": True, "office": office,
+    }
+    mgmt = Department(org_id=org.id, name="Management", head_id=admin.id)
+    sales = Department(org_id=org.id, name="Sales", head_id=manager.id)
+    tele = Department(org_id=org.id, name="Telecalling", head_id=reps[0].id)
+    db.add_all([mgmt, sales, tele])
+    db.flush()
+    profiles = [
+        (admin, mgmt, "Founder & Director", None, date(2019, 4, 1)),
+        (manager, sales, "Sales Manager", admin, date(2021, 6, 14)),
+        (reps[0], tele, "Senior Telecaller", manager, date(2022, 2, 7)),
+        (reps[1], sales, "Sales Executive", manager, date(2023, 1, 9)),
+        (reps[2], tele, "Telecaller", reps[0], date(2024, 3, 18)),
+        (reps[3], sales, "Field Sales Executive", manager, date(2024, 11, 4)),
+    ]
+    for i, (u, dep, title, boss, joined) in enumerate(profiles, 1):
+        u.department_id, u.designation, u.reports_to_id, u.joining_date = dep.id, title, boss.id if boss else None, joined
+        u.employee_code = f"SR{i:03d}"
+
+    def at(d: date, h: int, m: int) -> datetime:
+        return datetime.combine(d, time(h, m), ist).astimezone(UTC)
+
+    def spot(field: bool = False) -> tuple[float, float, float]:
+        far = 0.04 if field else 0.0009  # a few km away for field visits, else inside the office
+        return office["lat"] + rnd.uniform(-far, far), office["lng"] + rnd.uniform(-far, far), rnd.choice([12.0, 18.0, 25.0, 40.0])
+
+    # Leave: Karthik had 2 days off last week, Arun has approved leave next week, Divya's sick leave is waiting.
+    last_week = today - timedelta(days=today.weekday() + 5)  # Wednesday of last week
+    leaves = [
+        LeaveRequest(org_id=org.id, user_id=reps[1].id, leave_type="casual", start_date=last_week, end_date=last_week + timedelta(days=1), days=2,
+                     reason="Family function in Madurai", status=LeaveStatus.approved, decided_by_id=manager.id, decided_at=now - timedelta(days=10),
+                     created_at=now - timedelta(days=12)),
+        LeaveRequest(org_id=org.id, user_id=reps[3].id, leave_type="earned", start_date=today + timedelta(days=7), end_date=today + timedelta(days=9),
+                     days=3, reason="Trip to Ooty", status=LeaveStatus.approved, decided_by_id=manager.id, decided_at=now - timedelta(days=1),
+                     created_at=now - timedelta(days=3)),
+        LeaveRequest(org_id=org.id, user_id=reps[2].id, leave_type="sick", start_date=today + timedelta(days=1), end_date=today + timedelta(days=1),
+                     days=1, reason="Dentist appointment", status=LeaveStatus.pending, created_at=now - timedelta(hours=5)),
+        LeaveRequest(org_id=org.id, user_id=reps[0].id, leave_type="casual", start_date=today - timedelta(days=20), end_date=today - timedelta(days=20),
+                     days=1, reason="Personal work", status=LeaveStatus.rejected, decided_by_id=manager.id, decided_at=now - timedelta(days=22),
+                     decision_note="Month-end closing week, please pick another day", created_at=now - timedelta(days=24)),
+    ]
+    for lv in leaves:  # keep `days` consistent with the weekly-off rule
+        lv.days = 0.5 if lv.half_day else float(sum(1 for i in range((lv.end_date - lv.start_date).days + 1) if (lv.start_date + timedelta(days=i)).weekday() != 6))
+    db.add_all(leaves)
+
+    staff = [manager, *reps]
+    for back in range(21, -1, -1):
+        d = today - timedelta(days=back)
+        if d.weekday() == 6:
+            continue
+        for u in staff:
+            if any(lv.user_id == u.id and lv.status == LeaveStatus.approved and lv.start_date <= d <= lv.end_date for lv in leaves):
+                continue
+            if back == 0 and u is reps[0]:
+                continue  # leave Priya free to try check-in in the demo
+            if back > 0 and rnd.random() < 0.05:
+                continue  # an occasional absence
+            late = rnd.random() < (0.3 if u is reps[3] else 0.12)
+            cin = at(d, 9, 0) + timedelta(minutes=rnd.randint(50, 85) if late else rnd.randint(5, 40))
+            lat, lng, acc = spot()
+            a = Attendance(org_id=org.id, user_id=u.id, day=d, check_in_at=cin, in_lat=lat, in_lng=lng, in_accuracy=acc)
+            # a lunch break most days, shown on the status timeline
+            brk = at(d, 13, 0) + timedelta(minutes=rnd.randint(0, 40))
+            brk_len = rnd.randint(25, 55)
+            if back > 0:
+                short = rnd.random() < 0.04
+                a.check_out_at = cin + timedelta(hours=rnd.uniform(3, 4)) if short else at(d, 18, 0) + timedelta(minutes=rnd.randint(15, 75))
+                a.out_lat, a.out_lng, a.out_accuracy = spot(field=u is reps[3])
+                hours = (a.check_out_at - a.check_in_at).total_seconds() / 3600
+                a.status = "half_day" if hours < 4.5 else "present"
+                if a.check_out_at > brk + timedelta(minutes=brk_len):
+                    db.add_all([
+                        UserStatusLog(org_id=org.id, user_id=u.id, day=d, status="online", started_at=cin, ended_at=brk),
+                        UserStatusLog(org_id=org.id, user_id=u.id, day=d, status="break", started_at=brk, ended_at=brk + timedelta(minutes=brk_len)),
+                        UserStatusLog(org_id=org.id, user_id=u.id, day=d, status="online", started_at=brk + timedelta(minutes=brk_len), ended_at=a.check_out_at),
+                    ])
+                    a.break_min = brk_len
+                else:
+                    db.add(UserStatusLog(org_id=org.id, user_id=u.id, day=d, status="online", started_at=cin, ended_at=a.check_out_at))
+            elif cin <= now:
+                db.add(UserStatusLog(org_id=org.id, user_id=u.id, day=d, status="online", started_at=cin))
+                u.presence, u.last_heartbeat_at = "online", now
+            else:
+                continue  # too early in the day for this person to have checked in
+            db.add(a)
 
 
 if __name__ == "__main__":

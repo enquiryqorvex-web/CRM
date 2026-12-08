@@ -1,14 +1,26 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
-import { ChevronLeft, ChevronRight, FileSpreadsheet, Search, Upload, Users } from "lucide-react";
+import { ChevronLeft, ChevronRight, FileSpreadsheet, Pencil, Plus, Search, Upload, Users } from "lucide-react";
 import { toast } from "sonner";
 import { downloadLeadTemplate, errorMessage } from "@/lib/api";
 import { Avatar, EmptyState, PageHeader, ScoreBadge, Spinner, StagePill } from "@/components/ui";
-import type { Stage } from "@/lib/api";
+import type { Lead, Stage } from "@/lib/api";
+import { EditLeadModal } from "@/components/EditLeadModal";
+import { LeadFormModal } from "@/components/LeadFormModal";
+import { TEMPERATURES, TemperaturePill } from "@/components/Temperature";
 import { useAuth } from "@/lib/auth";
 import { STAGES } from "@/lib/constants";
 import { cn, dateTime, inr, phoneDisplay, relTime } from "@/lib/format";
-import { useLeads, useSources, useUsers } from "@/lib/queries";
+import { useLeadFields, useLeads, useSources, useUsers } from "@/lib/queries";
+import { useFieldPrefs } from "@/lib/fieldPrefs";
+import { FieldPicker } from "@/components/FieldPicker";
+
+interface Column {
+  key: string;
+  label: string;
+  right?: boolean;
+  cell: (l: Lead) => ReactNode;
+}
 
 const SORTS = [
   { key: "score", label: "Priority score" },
@@ -23,10 +35,13 @@ export default function LeadsPage() {
   const { isManager } = useAuth();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
+  const [editing, setEditing] = useState<Lead | null>(null);
+  const [creating, setCreating] = useState(false);
   const q = params.get("q") ?? "";
   const stages = params.getAll("stage") as Stage[];
   const owner = params.get("owner") ?? "";
   const source = params.get("source") ?? "";
+  const temperature = params.get("temperature") ?? "";
   const sort = params.get("sort") ?? "score";
   const page = Number(params.get("page") ?? 1);
   const [text, setText] = useState(q);
@@ -39,6 +54,7 @@ export default function LeadsPage() {
     stage: stages.length ? stages : undefined,
     owner_id: owner ? Number(owner) : undefined,
     source: source || undefined,
+    temperature: temperature || undefined,
     sort,
     page,
     page_size: 25,
@@ -66,6 +82,67 @@ export default function LeadsPage() {
   const toggleStage = (s: Stage) => update({ stage: stages.includes(s) ? stages.filter((x) => x !== s) : [...stages, s] });
   const pages = data ? Math.max(1, Math.ceil(data.total / data.page_size)) : 1;
 
+  // Columns: the basics are always shown; "Edit fields" adds more (saved per user).
+  const leadFields = useLeadFields();
+  const customDefs = leadFields.data?.fields ?? [];
+  const [extraCols, setExtraCols] = useFieldPrefs();
+  const dash = <span className="text-stone-400">—</span>;
+  const basicCols: Column[] = [
+    {
+      key: "name",
+      label: "Name",
+      cell: (l) => (
+        <div className="flex min-w-44 items-center gap-3">
+          <Avatar name={l.name} size="sm" />
+          <span className="font-semibold text-stone-900 group-hover:text-brand-700">{l.name}</span>
+        </div>
+      ),
+    },
+    { key: "phone", label: "Phone", cell: (l) => (l.phone ? <span className="tabular-nums text-stone-700">{phoneDisplay(l.phone)}</span> : dash) },
+    { key: "email", label: "Email", cell: (l) => (l.email ? <span className="text-stone-600">{l.email}</span> : dash) },
+    { key: "source", label: "Source", cell: (l) => (l.source ? <span className="text-stone-600">{l.source}</span> : dash) },
+    { key: "temperature", label: "Type", cell: (l) => <TemperaturePill value={l.temperature} /> },
+  ];
+  const optionalCols: Column[] = [
+    { key: "stage", label: "Stage", cell: (l) => <StagePill stage={l.stage} /> },
+    { key: "score", label: "Score", cell: (l) => <ScoreBadge score={l.score} /> },
+    { key: "deal_value", label: "Value", right: true, cell: (l) => <span className="font-semibold tabular-nums text-stone-700">{inr(l.deal_value)}</span> },
+    ...(isManager ? [{ key: "owner", label: "Owner", cell: (l: Lead) => (l.owner_name ? <span className="text-stone-600">{l.owner_name}</span> : <span className="text-stone-400">Unassigned</span>) }] : []),
+    { key: "city", label: "City", cell: (l) => l.city ?? dash },
+    { key: "company", label: "Company", cell: (l) => l.company ?? dash },
+    { key: "requirement", label: "Requirement", cell: (l) => (l.requirement ? <span className="block max-w-64 truncate" title={l.requirement}>{l.requirement}</span> : dash) },
+    { key: "budget", label: "Budget", cell: (l) => l.budget ?? dash },
+    {
+      key: "next_followup",
+      label: "Next follow-up",
+      cell: (l) =>
+        l.next_followup_at ? (
+          <span className={new Date(l.next_followup_at) < new Date() ? "font-semibold text-rose-600" : "text-stone-600"}>{dateTime(l.next_followup_at)}</span>
+        ) : (
+          dash
+        ),
+    },
+    { key: "last_contact", label: "Last contact", cell: (l) => <span className="text-stone-500">{relTime(l.last_contacted_at)}</span> },
+    ...customDefs.map(
+      (d): Column => ({ key: `cf:${d.key}`, label: d.label, cell: (l) => (l.custom_fields?.[d.key] ? <span className="text-stone-600">{l.custom_fields[d.key]}</span> : dash) }),
+    ),
+  ];
+  const columnOptions = optionalCols.map((c) => ({ key: c.key, label: c.label }));
+  const columns = [...basicCols, ...extraCols.map((k) => optionalCols.find((c) => c.key === k)).filter((c): c is Column => !!c)];
+  const empty = (
+    <EmptyState
+      icon={<Users className="size-6" />}
+      title="No leads found"
+      hint={q || stages.length || source || temperature || owner ? "Try a different search or clear the filters." : "Add your first lead or import your Excel sheet."}
+      action={
+        <div className="flex flex-wrap justify-center gap-2">
+          <button className="btn-primary" onClick={() => setCreating(true)}><Plus className="size-4" /> New lead</button>
+          <Link to="/import" className="btn-outline"><Upload className="size-4" /> Import leads</Link>
+        </div>
+      }
+    />
+  );
+
   return (
     <div className="animate-fade-in">
       <PageHeader
@@ -74,14 +151,14 @@ export default function LeadsPage() {
         actions={
           <>
             <button
-              className="btn-outline"
+              className="btn-ghost px-2.5 py-1.5 text-xs"
               title="Download a sample Excel sheet with the right columns"
               onClick={() => downloadLeadTemplate().catch((e) => toast.error(errorMessage(e, "Download failed")))}
             >
-              <FileSpreadsheet className="size-4 text-brand-600" /> Sample Excel
+              <FileSpreadsheet className="size-3.5 text-brand-600" /> Sample Excel
             </button>
-            <Link to="/import" className="btn-outline">
-              <Upload className="size-4" /> Import Excel
+            <Link to="/import" className="btn-outline px-3 py-1.5 text-xs" title="Import leads from Excel or CSV">
+              <Upload className="size-3.5" /> Import leads
             </Link>
           </>
         }
@@ -93,6 +170,9 @@ export default function LeadsPage() {
             <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-stone-400" />
             <input className="input pl-9" placeholder="Search name, phone, email, city…" value={text} onChange={(e) => setText(e.target.value)} />
           </div>
+          <button className="btn-primary shrink-0" onClick={() => setCreating(true)}>
+            <Plus className="size-4" /> New lead
+          </button>
           {isManager && (
             <select className="input w-auto" value={owner} onChange={(e) => update({ owner: e.target.value || null })} aria-label="Owner">
               <option value="">All owners</option>
@@ -107,9 +187,10 @@ export default function LeadsPage() {
               <option key={s}>{s}</option>
             ))}
           </select>
-          <select className="input w-auto" value={sort} onChange={(e) => update({ sort: e.target.value })} aria-label="Sort">
-            {SORTS.map((s) => (
-              <option key={s.key} value={s.key}>Sort: {s.label}</option>
+          <select className="input w-auto" value={temperature} onChange={(e) => update({ temperature: e.target.value || null })} aria-label="Lead type">
+            <option value="">All types</option>
+            {TEMPERATURES.map((t) => (
+              <option key={t.key} value={t.key}>{t.label}</option>
             ))}
           </select>
         </div>
@@ -127,11 +208,18 @@ export default function LeadsPage() {
               </button>
             );
           })}
-          {(stages.length > 0 || q || owner || source) && (
+          {(stages.length > 0 || q || owner || source || temperature) && (
             <button className="text-xs font-semibold text-stone-500 hover:text-stone-800" onClick={() => setParams({}, { replace: true })}>
               Clear filters
             </button>
           )}
+          <select className="input ml-auto w-auto py-1.5 text-xs" value={sort} onChange={(e) => update({ sort: e.target.value })} aria-label="Sort">
+            {SORTS.map((s) => (
+              <option key={s.key} value={s.key}>Sort: {s.label}</option>
+            ))}
+          </select>
+          {/* On phones there is no table header, so the button stays here */}
+          <FieldPicker options={columnOptions} selected={extraCols} onChange={setExtraCols} className="md:hidden" />
           {isFetching && <Spinner className="size-4" />}
         </div>
       </div>
@@ -139,78 +227,84 @@ export default function LeadsPage() {
       <div className="card overflow-hidden">
         {isLoading ? (
           <div className="grid h-64 place-items-center"><Spinner className="size-7" /></div>
-        ) : !data?.items.length ? (
-          <EmptyState
-            icon={<Users className="size-6" />}
-            title="No leads found"
-            hint={q || stages.length ? "Try a different search or clear the filters." : "Import your Excel sheet or add your first lead."}
-            action={<Link to="/import" className="btn-primary"><Upload className="size-4" /> Import leads</Link>}
-          />
         ) : (
           <>
-            {/* Desktop table */}
+            {/* Desktop table: the basics, plus the columns picked in "Edit fields" */}
             <div className="hidden overflow-x-auto md:block">
-              <table className="w-full min-w-[880px] text-sm">
+              <table className="w-full text-sm">
                 <thead>
-                  <tr className="border-b border-stone-100 bg-stone-50/60 text-left text-[11px] font-semibold uppercase tracking-wide text-stone-500">
-                    <th className="px-5 py-3">Lead</th>
-                    <th className="px-3 py-3">Stage</th>
-                    <th className="px-3 py-3">Score</th>
-                    <th className="px-3 py-3 text-right">Value</th>
-                    {isManager && <th className="px-3 py-3">Owner</th>}
-                    <th className="px-3 py-3">Source</th>
-                    <th className="px-3 py-3">Next follow-up</th>
-                    <th className="px-5 py-3">Last contact</th>
+                  <tr className="border-b border-stone-200 bg-stone-50 text-left text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                    {columns.map((c) => (
+                      <th key={c.key} className={cn("whitespace-nowrap px-5 py-3", c.right && "text-right")}>{c.label}</th>
+                    ))}
+                    <th className="sticky right-0 w-16 bg-stone-50 px-4 py-1.5 text-right">
+                      <FieldPicker options={columnOptions} selected={extraCols} onChange={setExtraCols} iconOnly className="inline-block" />
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
-                  {data.items.map((l) => {
-                    const overdue = l.next_followup_at && new Date(l.next_followup_at) < new Date();
-                    return (
-                      <tr key={l.id} onClick={() => navigate(`/leads/${l.id}`)} className="cursor-pointer border-b border-stone-50 transition last:border-0 hover:bg-brand-50/40">
-                        <td className="px-5 py-3">
-                          <div className="flex items-center gap-3">
-                            <Avatar name={l.name} size="sm" />
-                            <div className="min-w-0">
-                              <p className="truncate font-semibold text-stone-800">{l.name}</p>
-                              <p className="truncate text-xs text-stone-500 tabular-nums">{phoneDisplay(l.phone)}{l.city ? ` · ${l.city}` : ""}</p>
-                            </div>
-                          </div>
+                  {!data?.items.length ? (
+                    <tr>
+                      <td colSpan={columns.length + 1}>{empty}</td>
+                    </tr>
+                  ) : (
+                    data.items.map((l) => (
+                      <tr key={l.id} onClick={() => navigate(`/leads/${l.id}`)} className="group cursor-pointer border-b border-stone-100 text-stone-600 transition-colors last:border-0 hover:bg-stone-50">
+                        {columns.map((c) => (
+                          <td key={c.key} className={cn("whitespace-nowrap px-5 py-3.5", c.right && "text-right")}>{c.cell(l)}</td>
+                        ))}
+                        <td className="sticky right-0 bg-white px-4 py-2 text-right transition-colors group-hover:bg-stone-50">
+                          <button
+                            className="rounded-lg p-2 text-stone-400 transition hover:bg-white hover:text-brand-700 hover:shadow-card"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setEditing(l);
+                            }}
+                            title={`Edit ${l.name}`}
+                            aria-label={`Edit ${l.name}`}
+                          >
+                            <Pencil className="size-4" />
+                          </button>
                         </td>
-                        <td className="whitespace-nowrap px-3 py-3"><StagePill stage={l.stage} /></td>
-                        <td className="px-3 py-3"><ScoreBadge score={l.score} /></td>
-                        <td className="whitespace-nowrap px-3 py-3 text-right font-semibold tabular-nums text-stone-700">{inr(l.deal_value)}</td>
-                        {isManager && <td className="whitespace-nowrap px-3 py-3 text-stone-600">{l.owner_name ?? <span className="text-stone-400">Unassigned</span>}</td>}
-                        <td className="whitespace-nowrap px-3 py-3 text-stone-600">{l.source ?? "—"}</td>
-                        <td className={cn("px-3 py-3 whitespace-nowrap", overdue ? "font-semibold text-rose-600" : "text-stone-600")}>
-                          {l.next_followup_at ? dateTime(l.next_followup_at) : <span className="text-stone-400">—</span>}
-                        </td>
-                        <td className="px-5 py-3 whitespace-nowrap text-stone-500">{relTime(l.last_contacted_at)}</td>
                       </tr>
-                    );
-                  })}
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>
 
             {/* Mobile cards */}
-            <ul className="divide-y divide-stone-100 md:hidden">
-              {data.items.map((l) => (
-                <li key={l.id}>
-                  <Link to={`/leads/${l.id}`} className="flex items-center gap-3 px-4 py-3">
-                    <Avatar name={l.name} size="sm" />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate font-semibold text-stone-800">{l.name}</p>
-                      <div className="mt-1 flex items-center gap-2">
-                        <StagePill stage={l.stage} />
-                        <span className="text-xs text-stone-500">{inr(l.deal_value)}</span>
+            {!data?.items.length ? (
+              <div className="md:hidden">{empty}</div>
+            ) : (
+              <ul className="divide-y divide-stone-100 md:hidden">
+                {data.items.map((l) => (
+                  <li key={l.id}>
+                    <Link to={`/leads/${l.id}`} className="flex items-center gap-3 px-4 py-3">
+                      <Avatar name={l.name} size="sm" />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate font-semibold text-stone-800">{l.name}</p>
+                        <p className="truncate text-xs tabular-nums text-stone-500">
+                          {phoneDisplay(l.phone)}
+                          {l.source ? ` · ${l.source}` : ""}
+                        </p>
                       </div>
-                    </div>
-                    <ScoreBadge score={l.score} />
-                  </Link>
-                </li>
-              ))}
-            </ul>
+                      {l.temperature && <TemperaturePill value={l.temperature} />}
+                      <button
+                        className="rounded-lg p-2 text-stone-400 hover:bg-stone-100 hover:text-brand-700"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          setEditing(l);
+                        }}
+                        aria-label={`Edit ${l.name}`}
+                      >
+                        <Pencil className="size-4" />
+                      </button>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
 
             <div className="flex items-center justify-between border-t border-stone-100 px-5 py-3 text-sm text-stone-500">
               <span>
@@ -228,6 +322,8 @@ export default function LeadsPage() {
           </>
         )}
       </div>
+      <LeadFormModal open={creating} onClose={() => setCreating(false)} />
+      {editing && <EditLeadModal key={editing.id} lead={editing} open onClose={() => setEditing(null)} />}
     </div>
   );
 }

@@ -42,8 +42,11 @@ def compute_score(lead: Lead, now: datetime | None = None) -> int:
     # Interested but untouched for a week = going cold.
     if lead.last_contacted_at and now - lead.last_contacted_at > timedelta(days=7) and stage != Stage.new:
         score -= 10
-    if "hot" in (lead.tags or []):
+    # The rep's own read of the lead (hot / warm / cold), or the AI's "hot" tag from a call.
+    if lead.temperature == "hot" or "hot" in (lead.tags or []):
         score += 6
+    elif lead.temperature == "cold":
+        score -= 6
     return max(1, min(100, score))
 
 

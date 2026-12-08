@@ -118,3 +118,42 @@ def lead_details(lead) -> str:
     org = sess.get(Organization, lead.org_id) if sess else None
     text = facts(lead, fields_for(org) if org else [])
     return f"Other lead details: {text}" if text else ""
+
+
+# ---------------------------------------------------------------- AI fill from calls
+# Built-in lead columns the call AI may fill (key -> label, max length). Requirement and budget
+# keep their own dedicated insight fields, so they are not listed here.
+CALL_CORE_FIELDS = {"name": ("Name", 200), "email": ("Email", 255), "company": ("Company", 200), "city": ("City", 100)}
+CALL_EDITABLE_CORE = {**CALL_CORE_FIELDS, "requirement": ("Requirement", 2000), "budget": ("Budget", 100)}
+
+
+def call_fields(lead, org) -> list[dict]:
+    """Fields the call AI may suggest values for, with their current values. Custom keys are 'cf:<key>'."""
+    out = [{"key": k, "label": lbl, "type": "text", "options": [], "current": getattr(lead, k) or ""} for k, (lbl, _) in CALL_CORE_FIELDS.items()]
+    vals = lead.custom_fields or {}
+    for f in fields_for(org) if org else []:
+        out.append({"key": f"cf:{f['key']}", "label": f["label"], "type": f.get("type", "text"), "options": f.get("options") or [], "current": vals.get(f["key"], "")})
+    return out
+
+
+def normalize_value(field: dict, value) -> str | None:
+    """Clean a value for a field; None if it isn't valid for the field's type."""
+    v = str(value or "").strip()
+    if not v:
+        return None
+    t = field.get("type", "text")
+    if t == "select":
+        return next((o for o in field.get("options") or [] if o.lower() == v.lower()), None)
+    if t == "number":
+        n = re.sub(r"[,\s₹]", "", v)
+        return n if re.fullmatch(r"-?\d+(\.\d+)?", n) else None
+    if t == "date":
+        from datetime import date
+
+        try:
+            return date.fromisoformat(v[:10]).isoformat()
+        except ValueError:
+            return None
+    if field["key"] == "email":
+        return v.lower() if re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", v) else None
+    return v[:1000]

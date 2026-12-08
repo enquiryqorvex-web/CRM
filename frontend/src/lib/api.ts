@@ -73,6 +73,8 @@ export interface LeadFieldsSettings {
   presets: Record<string, LeadFieldDef[]>;
 }
 
+export type Temperature = "hot" | "warm" | "cold";
+
 export interface Lead {
   id: number;
   name: string;
@@ -86,6 +88,7 @@ export interface Lead {
   score: number;
   requirement: string | null;
   budget: string | null;
+  temperature: Temperature | null;
   lost_reason: string | null;
   tags: string[];
   custom_fields: Record<string, string> | null;
@@ -212,6 +215,8 @@ export interface CallInsights {
   suggested_stage: Stage | null;
   lost_reason: string | null;
   whatsapp_message: string;
+  /** Lead fields the customer gave values for (key: name/email/company/city or "cf:<key>"). Older calls don't have it. */
+  field_updates?: { field: string; value: string; evidence: string }[];
   scorecard: {
     asked_requirement: boolean;
     asked_budget: boolean;
@@ -253,12 +258,15 @@ export interface AIStatus {
 }
 
 export interface ApplyCallInput {
-  apply_requirement: boolean;
-  apply_budget: boolean;
+  apply_requirement?: boolean;
+  apply_budget?: boolean;
   apply_deal_value: boolean;
   apply_stage: boolean;
   apply_followup: boolean;
-  mark_hot: boolean;
+  mark_hot?: boolean;
+  temperature: Temperature | null;
+  /** Rep-approved (possibly edited) values: name, email, company, city, requirement, budget or "cf:<key>". */
+  field_values: Record<string, string>;
   followup_override: string | null;
   notes: string | null;
 }
