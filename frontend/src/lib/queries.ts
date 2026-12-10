@@ -133,12 +133,12 @@ const anyProcessing = (rows?: CallAnalysis[]) => !!rows?.some((c) => PROCESSING.
 export const useAIStatus = () =>
   useQuery({ queryKey: ["ai-status"], queryFn: async () => (await api.get<AIStatus>("/api/ai/status")).data, staleTime: 30_000 });
 
-/** Polls every 2s while a call is being transcribed/analysed, then stops. */
+/** Polls every 2s while a call is being transcribed/analysed; otherwise every 30s so new recorded calls show up. */
 export const useLeadCalls = (leadId: number) =>
   useQuery({
     queryKey: ["calls", "lead", leadId],
     queryFn: async () => (await api.get<CallAnalysis[]>(`/api/leads/${leadId}/calls`)).data,
-    refetchInterval: (q) => (anyProcessing(q.state.data) ? 2000 : false),
+    refetchInterval: (q) => (anyProcessing(q.state.data) ? 2000 : 30_000),
   });
 
 export const useRecentCalls = () =>
@@ -184,7 +184,8 @@ export function useApplyCall(leadId: number) {
   return useMutation({
     mutationFn: async ({ id, ...body }: { id: number } & ApplyCallInput) =>
       (await api.post<CallAnalysis>(`/api/calls/${id}/apply`, body)).data,
-    onSuccess: () => Promise.all([invalidate(leadId), qc.invalidateQueries({ queryKey: ["calls"] })]),
+    onSuccess: () =>
+      Promise.all([invalidate(leadId), qc.invalidateQueries({ queryKey: ["calls"] }), qc.invalidateQueries({ queryKey: ["phone-summary"] })]),
   });
 }
 

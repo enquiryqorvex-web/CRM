@@ -406,7 +406,7 @@ function TestFlow({ nodes, onClose }: { nodes: FlowNode[]; onClose: () => void }
   return (
     <Modal open onClose={onClose} title="Test flow" width="max-w-md">
       <div className="-mx-1 flex h-[60vh] max-h-[560px] flex-col overflow-hidden rounded-2xl border border-stone-200">
-        <div className="flex items-center gap-3 bg-ink-950 px-4 py-2.5 text-white">
+        <div className="flex items-center gap-3 bg-qorvex px-4 py-2.5 text-white">
           <span className="grid size-8 place-items-center rounded-full bg-brand-500/20 text-brand-300">
             <Bot className="size-4" />
           </span>
@@ -845,7 +845,7 @@ export default function FlowEditorPage() {
               role="tab"
               aria-selected={step === k}
               onClick={() => setStep(k)}
-              className={cn("flex items-center gap-2 rounded-full px-4 py-1.5 text-sm font-semibold transition", step === k ? "bg-ink-950 text-white" : "text-stone-500 hover:text-stone-800")}
+              className={cn("flex items-center gap-2 rounded-full px-4 py-1.5 text-sm font-semibold transition", step === k ? "bg-qorvex text-white" : "text-stone-500 hover:text-stone-800")}
             >
               <span className={cn("grid size-5 place-items-center rounded-full text-[11px]", step === k ? "bg-brand-500 text-white" : "bg-stone-100 text-stone-500")}>{k}</span>
               {l}

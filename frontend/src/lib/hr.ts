@@ -4,7 +4,7 @@ import { api, type Role } from "./api";
 
 export type LeaveType = "casual" | "sick" | "earned" | "comp_off" | "unpaid" | "wfh" | "permission";
 export type LeaveStatus = "pending" | "approved" | "rejected" | "cancelled";
-export type DayStatus = "present" | "late" | "half_day" | "wfh" | "leave" | "absent" | "not_in" | "holiday" | "weekly_off" | "none";
+export type DayStatus = "present" | "late" | "pending" | "half_day" | "wfh" | "leave" | "absent" | "not_in" | "holiday" | "weekly_off" | "none";
 export type Presence = "online" | "break" | "offline";
 
 export interface Holiday {
@@ -42,6 +42,7 @@ export interface HRSettings {
   checkin_close_after_min: number;
   offday_close_after_min: number;
   max_break_min: number;
+  late_checkin_approval: boolean;
   auto_checkout: boolean;
   auto_checkout_buffer_min: number;
   hard_checkout: string;
@@ -89,6 +90,12 @@ export interface AttendanceRecord {
   in_location: GeoPoint | null;
   out_location: GeoPoint | null;
   note: string | null;
+  late_min: number;
+  late_reason: string | null;
+  approval_status: "pending" | "approved" | "rejected" | null;
+  approval_at: string | null;
+  approval_note: string | null;
+  approval_by_id: number | null;
 }
 
 export interface TimelineEntry {
@@ -115,6 +122,11 @@ export interface MyDay {
   window: { enabled: boolean; opens_at: string; closes_at: string };
   can_check_in: boolean;
   check_in_block: string | null;
+  needs_late_reason: boolean;
+  late_by_min: number;
+  approver: string;
+  approval_pending: boolean;
+  approval_by: string | null;
   past_work_end: boolean;
   presence: Presence;
   break_used_min: number;
@@ -221,6 +233,7 @@ export type BalanceRow = { label: string; quota: number | null; used: number; pe
 export type LeaveBalance = Record<LeaveType, BalanceRow> & { _meta: { balance_enabled: boolean; comp_off_enabled: boolean; comp_off_earned: number } };
 export interface HRSummary {
   pending_approvals: number;
+  pending_late_checkins: number;
   on_leave_today: { user_id: number; name: string; leave_type: LeaveType; half_day: boolean; end_date: string }[];
   upcoming_leave: Leave[];
 }
@@ -389,6 +402,25 @@ export const useLeaves = (params: LeaveQuery) => useQuery({ queryKey: ["hr", "le
 export const useLeaveBalance = (userId?: number) =>
   useQuery({ queryKey: ["hr", "balance", userId ?? "me"], queryFn: () => get<LeaveBalance>("/api/hr/leaves/balance", { user_id: userId }) });
 export const useApprovers = () => useQuery({ queryKey: ["hr", "approvers"], queryFn: () => get<Approver[]>("/api/hr/leaves/approvers"), staleTime: 300_000 });
+export interface LateRequest {
+  id: number;
+  user_id: number;
+  name: string;
+  designation: string | null;
+  day: string;
+  check_in_at: string;
+  late_min: number;
+  reason: string | null;
+  status: "pending" | "approved" | "rejected";
+  decided_by: string | null;
+  decided_at: string | null;
+  note: string | null;
+  team_lead: string | null;
+  can_decide: boolean;
+}
+export type LateQuery = { scope: "approvals" | "mine" | "all"; status_: "pending" | "decided" | "any" };
+export const useLateRequests = (params: LateQuery, enabled = true) =>
+  useQuery({ queryKey: ["hr", "late", params], queryFn: () => get<LateRequest[]>("/api/hr/attendance/late-requests", params), enabled, refetchInterval: 60_000 });
 export const useHRSummary = () => useQuery({ queryKey: ["hr", "summary"], queryFn: () => get<HRSummary>("/api/hr/summary"), refetchInterval: 120_000 });
 export const useDepartments = () => useQuery({ queryKey: ["hr", "departments"], queryFn: () => get<Department[]>("/api/hr/departments") });
 export const useDepartment = (id: number) => useQuery({ queryKey: ["hr", "department", id], queryFn: () => get<DepartmentDetail>(`/api/hr/departments/${id}`) });
@@ -438,6 +470,7 @@ export const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 export const DAY_STATUS: Record<DayStatus, { label: string; dot: string; pill: string }> = {
   present: { label: "Present", dot: "bg-emerald-500", pill: "bg-emerald-50 text-emerald-700 ring-emerald-200" },
   late: { label: "Late", dot: "bg-amber-500", pill: "bg-amber-50 text-amber-700 ring-amber-200" },
+  pending: { label: "Late · awaiting OK", dot: "bg-amber-300", pill: "bg-amber-50 text-amber-800 ring-amber-300" },
   half_day: { label: "Half day", dot: "bg-orange-400", pill: "bg-orange-50 text-orange-700 ring-orange-200" },
   wfh: { label: "WFH", dot: "bg-teal-500", pill: "bg-teal-50 text-teal-700 ring-teal-200" },
   leave: { label: "On leave", dot: "bg-sky-500", pill: "bg-sky-50 text-sky-700 ring-sky-200" },

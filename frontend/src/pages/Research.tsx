@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { CheckCircle2, Copy, GitMerge, Loader2, PhoneOff, Search, UserX, Wallet, ClipboardList, Clock } from "lucide-react";
 import { toast } from "sonner";
-import { Avatar, EmptyState, PageHeader, PageLoader, ScoreBadge, StagePill } from "@/components/ui";
+import { Avatar, EmptyState, PageHeader, PageLoader, ScoreBadge, StagePill, StatTile } from "@/components/ui";
 import { errorMessage, type Lead } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { cn, dateShort, inr, phoneDisplay, relTime } from "@/lib/format";
@@ -107,7 +107,7 @@ export default function ResearchPage() {
   return (
     <div className="animate-fade-in">
       <PageHeader
-        title="Lead Research"
+        title="Lead Cleanup"
         subtitle="Clean data = better calling. Fix duplicates and gaps here; open any lead for its AI research brief."
       />
 
@@ -118,11 +118,7 @@ export default function ResearchPage() {
           { label: "Profile completeness", value: `${data.avg_completeness}%`, sub: "Contact, city, source, need, budget, owner" },
           { label: "Duplicate groups", value: data.duplicates.count, sub: data.duplicates.count ? "Merge to keep one history" : "None found" },
         ].map((s) => (
-          <div key={s.label} className="card p-5">
-            <p className="text-xs font-semibold text-stone-500">{s.label}</p>
-            <p className="mt-2 text-[26px] font-extrabold leading-none tabular-nums text-stone-900">{s.value}</p>
-            <p className="mt-2 text-xs text-stone-500">{s.sub}</p>
-          </div>
+          <StatTile key={s.label} label={s.label} value={s.value} hint={s.sub} />
         ))}
       </div>
 

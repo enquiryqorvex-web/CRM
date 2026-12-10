@@ -124,6 +124,62 @@ class GeminiProvider:
         raise AIError(f"All configured Gemini models are busy right now ({', '.join(self.models)}). Please retry in a minute.") from last
 
 
+    # Gemini accepts up to ~20 MB per request including the prompt; bigger audio goes through the Files API.
+    INLINE_AUDIO_MAX = 14 * 1024 * 1024
+
+    def transcribe_recording(self, *, data: bytes, mime_type: str, instructions: str, timeout_s: int) -> str:
+        """Full transcript of a whole call recording (minutes long). Tries each model when one is busy."""
+        import io
+
+        from google.genai import errors
+
+        types = self._types
+        config = types.GenerateContentConfig(
+            temperature=0,
+            max_output_tokens=32768,  # a 30-minute Tamil/English call is ~10k tokens
+            thinking_config=types.ThinkingConfig(thinking_level=types.ThinkingLevel.LOW),
+            http_options=types.HttpOptions(timeout=timeout_s * 1000),
+        )
+        uploaded = None
+        try:
+            if len(data) <= self.INLINE_AUDIO_MAX:
+                audio = types.Part.from_bytes(data=data, mime_type=mime_type)
+            else:
+                try:
+                    uploaded = self._client.files.upload(file=io.BytesIO(data), config=types.UploadFileConfig(mime_type=mime_type))
+                except Exception as e:
+                    raise AIError("Could not upload the recording to Gemini. Please retry.") from e
+                audio = uploaded
+            last: AIError | None = None
+            for model in self.models:
+                try:
+                    resp = self._client.models.generate_content(model=model, contents=[audio, instructions], config=config)
+                except errors.ClientError as e:
+                    code = getattr(e, "code", None)
+                    msg = str(getattr(e, "message", "") or e)
+                    if code in (401, 403) or "api key" in msg.lower():
+                        raise AIError("Gemini API key is invalid or not allowed. Check GEMINI_API_KEY.", retryable=False) from e
+                    if code not in (404, 429):
+                        raise AIError(f"Gemini could not read this recording ({code}): {msg[:200]}", retryable=False) from e
+                    last = AIError("Gemini rate limit / free-tier quota reached. Retry in a minute.", busy=True)
+                except Exception:  # 5xx, network, timeout
+                    last = AIError("Gemini is busy or timed out on this recording. Please retry.", busy=True)
+                else:
+                    self.model = model
+                    cand = resp.candidates[0] if resp.candidates else None
+                    if cand is not None and str(cand.finish_reason or "").endswith("MAX_TOKENS"):
+                        log.warning("Gemini transcript hit the output limit; keeping the partial transcript")
+                    return (resp.text or "").strip() if cand is not None else ""
+                log.warning("Gemini model %s could not transcribe the recording (%s); trying next model", model, last.message)
+            assert last is not None
+            raise last
+        finally:
+            if uploaded is not None:
+                try:
+                    self._client.files.delete(name=uploaded.name)
+                except Exception:  # it expires on its own after 48 h
+                    log.warning("Could not delete uploaded recording %s from Gemini", uploaded.name)
+
     def transcribe_audio(self, *, data: bytes, mime_type: str, instructions: str) -> str:
         """Plain-text transcription of a short audio clip, with the same busy-model fallback."""
         from google.genai import errors

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, Clock, Download, Pencil, Plus, Search, ShieldCheck, Trash2, Users } from "lucide-react";
 import { toast } from "sonner";
 import { CheckInButton } from "@/components/CheckInButton";
+import { LateApprovals, LateBanner } from "@/components/LateApprovals";
 import { MonthPicker, Punch, Seg, Stat, StatusPill, Tabs, TimelineBar, TimelineList } from "@/components/hrui";
 import { Avatar, EmptyState, Modal, PageHeader, PageLoader } from "@/components/ui";
 import { api, errorMessage } from "@/lib/api";
@@ -30,6 +31,7 @@ import {
   useHolidays,
   useHRMutation,
   useHRSettings,
+  useHRSummary,
   useMonitoringRecord,
   useMyDay,
   useTimeline,
@@ -42,7 +44,7 @@ import {
   type ReportSummary,
 } from "@/lib/hr";
 
-type Tab = "dashboard" | "logs" | "holidays" | "team" | "monitoring";
+type Tab = "dashboard" | "logs" | "holidays" | "team" | "monitoring" | "late";
 
 /* ------------------------------------------------------------------ dashboard */
 function LiveClock() {
@@ -93,6 +95,7 @@ function Dashboard({ d }: { d: MyDay }) {
   return (
     <div className="space-y-5">
       <PreviousDayBanner d={d} />
+      <LateBanner d={d} />
       <div className="card grid gap-6 p-5 lg:grid-cols-[1fr_auto]">
         <div>
           <p className="text-xs font-semibold uppercase tracking-wider text-stone-400">{fmtDate(d.today, { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</p>
@@ -116,20 +119,20 @@ function Dashboard({ d }: { d: MyDay }) {
       </div>
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
-        <div className="rounded-xl border border-stone-200 bg-white px-4 py-3">
-          <p className="text-xs text-stone-500">Check in</p>
+        <div className="stat-tile">
+          <p className="stat-label">Check in</p>
           <Punch at={rec?.check_in_at} place={rec?.in_location} />
         </div>
-        <div className="rounded-xl border border-stone-200 bg-white px-4 py-3">
-          <p className="text-xs text-stone-500">Check out</p>
+        <div className="stat-tile">
+          <p className="stat-label">Check out</p>
           <Punch at={rec?.check_out_at} place={rec?.out_location} auto={rec?.auto_checkout} />
         </div>
         <Stat label="Worked" value={rec ? fmtHours(rec.hours) : "—"} hint={rec && rec.hours < d.required_hours ? `${fmtHours(d.required_hours - rec.hours)} to go` : rec ? "Target met" : undefined} />
-        <div className="rounded-xl border border-stone-200 bg-white px-4 py-3">
-          <p className="text-xs text-stone-500">Break</p>
-          <p className="mt-0.5 text-xl font-bold tabular-nums text-stone-900">{d.break_used_min ? fmtMin(d.break_used_min) : "0m"}</p>
+        <div className="stat-tile">
+          <p className="stat-label">Break</p>
+          <p className="stat-value">{d.break_used_min ? fmtMin(d.break_used_min) : "0m"}</p>
           {d.max_break_min > 0 && (
-            <div className="mt-1 h-1 overflow-hidden rounded-full bg-stone-100">
+            <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-stone-100">
               <div className={cn("h-full rounded-full", breakPct >= 100 ? "bg-rose-500" : "bg-amber-400")} style={{ width: `${breakPct}%` }} />
             </div>
           )}
@@ -377,14 +380,14 @@ function HolidayForm({ initial, onDone }: { initial: Holiday | null; onDone: () 
       {f.scope === "department" && (
         <div className="flex flex-wrap gap-2">
           {deps.data?.map((d) => (
-            <button type="button" key={d.id} onClick={() => toggle("department_ids", d.id)} className={cn("rounded-full px-3 py-1 text-xs font-semibold ring-1", f.department_ids.includes(d.id) ? "bg-stone-900 text-white ring-stone-900" : "bg-white text-stone-600 ring-stone-200")}>{d.name}</button>
+            <button type="button" key={d.id} onClick={() => toggle("department_ids", d.id)} className={cn("rounded-full px-3 py-1 text-xs font-semibold ring-1", f.department_ids.includes(d.id) ? "bg-qorvex text-white ring-stone-900" : "bg-white text-stone-600 ring-stone-200")}>{d.name}</button>
           ))}
         </div>
       )}
       {f.scope === "users" && (
         <div className="flex max-h-48 flex-wrap gap-2 overflow-y-auto">
           {emps.data?.filter((u) => u.is_active).map((u) => (
-            <button type="button" key={u.id} onClick={() => toggle("user_ids", u.id)} className={cn("rounded-full px-3 py-1 text-xs font-semibold ring-1", f.user_ids.includes(u.id) ? "bg-stone-900 text-white ring-stone-900" : "bg-white text-stone-600 ring-stone-200")}>{u.name}</button>
+            <button type="button" key={u.id} onClick={() => toggle("user_ids", u.id)} className={cn("rounded-full px-3 py-1 text-xs font-semibold ring-1", f.user_ids.includes(u.id) ? "bg-qorvex text-white ring-stone-900" : "bg-white text-stone-600 ring-stone-200")}>{u.name}</button>
           ))}
         </div>
       )}
@@ -559,7 +562,7 @@ function EmployeePicker({ value, onChange }: { value: number[]; onChange: (v: nu
               const on = value.includes(u.id);
               return (
                 <button key={u.id} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-stone-50" onClick={() => onChange(on ? value.filter((v) => v !== u.id) : [...value, u.id])}>
-                  <span className={cn("grid size-4 place-items-center rounded border", on ? "border-stone-900 bg-stone-900 text-white" : "border-stone-300")}>{on && <Check className="size-3" />}</span>
+                  <span className={cn("grid size-4 place-items-center rounded border", on ? "border-transparent bg-qorvex text-white" : "border-stone-300")}>{on && <Check className="size-3" />}</span>
                   {u.name}
                 </button>
               );
@@ -813,15 +816,19 @@ function MonitoringRecordTab({ today }: { today: string }) {
 
 /* ------------------------------------------------------------------ page */
 export default function AttendancePage() {
-  const { isManager } = useAuth();
+  const { isManager, user } = useAuth();
   const day = useMyDay();
   const settings = useHRSettings();
+  const summary = useHRSummary();
+  const lateWaiting = summary.data?.pending_late_checkins ?? 0;
   const [tab, setTab] = useState<Tab>("dashboard");
   if (day.isLoading) return <PageLoader />;
   if (!day.data) return <EmptyState icon={<Clock className="size-6" />} title="Attendance isn't available" />;
   const today = day.data.today;
   const tabs: [Tab, string][] = [["dashboard", "Dashboard"], ["logs", "My logs"], ["holidays", "Holidays"]];
   if (isManager) tabs.push(["team", "Team reports"]);
+  // TLs can be reps: show the tab to anyone with late check-ins waiting for them.
+  if (isManager || lateWaiting) tabs.push(["late", lateWaiting ? `Late approvals (${lateWaiting})` : "Late approvals"]);
   if (settings.data?.monitoring.enabled) tabs.push(["monitoring", "My monitoring"]);
 
   return (
@@ -833,6 +840,7 @@ export default function AttendancePage() {
       {tab === "holidays" && <Holidays today={today} canEdit={!!settings.data?.can_edit} />}
       {tab === "team" && isManager && <TeamReports today={today} />}
       {tab === "monitoring" && <MonitoringRecordTab today={today} />}
+      {tab === "late" && <LateApprovals all={user?.role === "admin"} />}
     </div>
   );
 }

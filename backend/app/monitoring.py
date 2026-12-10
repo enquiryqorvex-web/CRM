@@ -158,6 +158,8 @@ def auto_checkout_org(db: Session, org: Organization, now: datetime) -> int:
     buffer = timedelta(minutes=int(s["auto_checkout_buffer_min"]))
     n = 0
     for a in db.scalars(select(Attendance).where(Attendance.org_id == org.id, Attendance.check_out_at.is_(None))):
+        if a.approval_status == "pending":
+            continue  # late check-in still waiting for its approver
         u = db.get(User, a.user_id)
         hard = local_at(a.day, s["hard_checkout"], tz)
         end = local_at(a.day, s["work_end"], tz)
@@ -174,12 +176,21 @@ def auto_checkout_org(db: Session, org: Organization, now: datetime) -> int:
     return n
 
 
+from app.integrations.sync import tick as integrations_tick  # noqa: E402
+from app.sla.response import tick as sla_tick  # noqa: E402
+
+
 def run_tick_sync(participants_by_org: dict[int, dict | None], now: datetime | None = None) -> None:
     now = now or utcnow()
     with SessionLocal() as db:
         for org in db.scalars(select(Organization).where(Organization.is_active.is_(True))):
             try:
                 auto_checkout_org(db, org, now)
+                try:
+                    with db.begin_nested():
+                        sla_tick(db, org, now)
+                except Exception:
+                    log.exception("SLA sweep failed for org %s", org.id)
                 if org.id in participants_by_org:
                     verify_org(db, org, participants_by_org.get(org.id), now)
                 db.commit()
@@ -207,6 +218,12 @@ async def hr_loop() -> None:
             raise
         except Exception:
             log.exception("HR background job failed")
+        try:
+            await asyncio.to_thread(integrations_tick)  # pull-based sources (IndiaMART, Sheets links)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("Integrations background job failed")
 
 
 def screen_off_open(db: Session, user_id: int) -> UserStatusLog | None:

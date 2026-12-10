@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { CheckCircle2, ChevronDown, Coffee, Loader2, LogIn, LogOut, Moon, Palmtree, Zap } from "lucide-react";
+import { CheckCircle2, ChevronDown, Coffee, Hourglass, Loader2, LogIn, LogOut, Moon, Palmtree, Zap } from "lucide-react";
 import { toast } from "sonner";
+import { Modal } from "@/components/ui";
 import { api, errorMessage } from "@/lib/api";
 import { cn } from "@/lib/format";
 import { currentPosition, distanceLabel, fmtHours, fmtMin, fmtTime, PRESENCE, useHRMutation, useMyDay, type MyDay, type Presence } from "@/lib/hr";
@@ -11,6 +12,7 @@ export function CheckInButton() {
   const day = useMyDay();
   const [locating, setLocating] = useState(false);
   const [open, setOpen] = useState(false);
+  const [asking, setAsking] = useState(false); // late: ask for the reason first
   const box = useRef<HTMLDivElement>(null);
   const [, tick] = useState(0);
   useEffect(() => {
@@ -30,7 +32,11 @@ export function CheckInButton() {
   if (!d) return null;
   const rec = d.record;
 
-  async function go(out: boolean) {
+  async function go(out: boolean, lateReason?: string) {
+    if (!out && d!.needs_late_reason && !lateReason) {
+      setAsking(true);
+      return;
+    }
     setOpen(false);
     setLocating(true);
     let body: object = {};
@@ -46,7 +52,12 @@ export function CheckInButton() {
       setLocating(false);
     }
     try {
-      const r = await punch.mutateAsync({ out, body });
+      const r = await punch.mutateAsync({ out, body: lateReason ? { ...body, late_reason: lateReason } : body });
+      setAsking(false);
+      if (r.approval_pending) {
+        toast.success(`Sent to ${r.approver} for approval`, { description: "Your check-in starts counting once it's approved." });
+        return;
+      }
       const loc = out ? r.record?.out_location : r.record?.in_location;
       const where = loc?.in_office ? "at the office" : loc?.distance_m != null ? `${distanceLabel(loc.distance_m)} from the office` : "";
       toast.success(out ? `Checked out · ${fmtHours(r.record?.hours ?? 0)} today` : `Checked in at ${fmtTime(r.record?.check_in_at)}`, {
@@ -74,6 +85,17 @@ export function CheckInButton() {
     return (
       <Link to="/attendance" className="hidden items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold text-stone-500 hover:bg-stone-100 sm:inline-flex">
         <CheckCircle2 className="size-4 text-emerald-500" /> Day done · {fmtHours(rec.hours)}
+      </Link>
+    );
+
+  if (rec && d.approval_pending)
+    return (
+      <Link
+        to="/attendance"
+        className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100"
+        title={`Late check-in at ${fmtTime(rec.check_in_at)} · waiting for ${d.approver}`}
+      >
+        <Hourglass className="size-4" /> <span className="hidden sm:inline">Waiting for approval</span>
       </Link>
     );
 
@@ -137,14 +159,56 @@ export function CheckInButton() {
 
   const blocked = !d.can_check_in;
   return (
+    <>
     <button
       className={cn("btn px-3 py-2 text-xs", blocked ? "btn-outline text-stone-400" : d.working_day ? "bg-emerald-600 text-white hover:bg-emerald-700" : "btn-outline")}
       disabled={busy || blocked}
       onClick={() => go(false)}
       title={d.check_in_block ?? (d.holiday ? `Today is a holiday: ${d.holiday}` : !d.working_day ? "Today is a weekly off" : `Work starts at ${d.work_start}`)}
     >
-      {busy ? spinner : <LogIn className="size-4" />} {locating ? "Getting location…" : "Check in"}
+      {busy ? spinner : <LogIn className="size-4" />} {locating ? "Getting location…" : d.needs_late_reason ? "Check in (late)" : "Check in"}
     </button>
+    <LateReason open={asking} d={d} busy={busy} onClose={() => setAsking(false)} onSubmit={(reason) => go(false, reason)} />
+    </>
+  );
+}
+
+function LateReason({ open, d, busy, onClose, onSubmit }: { open: boolean; d: MyDay; busy: boolean; onClose: () => void; onSubmit: (reason: string) => void }) {
+  const [reason, setReason] = useState("");
+  const late = d.late_by_min >= 60 ? `${Math.floor(d.late_by_min / 60)}h ${d.late_by_min % 60}m` : `${d.late_by_min} min`;
+  const ok = reason.trim().length >= 5;
+  return (
+    <Modal open={open} onClose={onClose} title="You're late today">
+      <form
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (ok) onSubmit(reason.trim());
+        }}
+      >
+        <div className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          Work started at <b>{d.work_start}</b>. You're <b>{late}</b> late. Your check-in goes to <b>{d.approver}</b> for approval and starts
+          counting once it's approved.
+        </div>
+        <div>
+          <label className="label" htmlFor="late-reason">Reason</label>
+          <textarea
+            id="late-reason"
+            className="input min-h-24"
+            maxLength={500}
+            autoFocus
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            placeholder="e.g. Bus breakdown near Guindy, reached at 10:20"
+          />
+          <p className="mt-1 text-[11px] text-stone-400">A few words, so your team lead can approve it.</p>
+        </div>
+        <div className="flex justify-end gap-2">
+          <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
+          <button className="btn-primary" disabled={!ok || busy}>{busy && <Loader2 className="size-4 animate-spin" />} Send for approval</button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 

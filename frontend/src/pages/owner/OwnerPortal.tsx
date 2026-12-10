@@ -15,12 +15,15 @@ import {
   Users,
   Wallet,
   Contact,
+  LifeBuoy,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Logo } from "@/components/Logo";
 import { Avatar, EmptyState, Modal, PageLoader, PasswordInput, Spinner } from "@/components/ui";
 import { errorMessage, type Role } from "@/lib/api";
 import { cn, dateShort, dateTime } from "@/lib/format";
+import { useOwnerTickets } from "@/lib/tickets";
+import OwnerTickets from "./OwnerTickets";
 import { getOwnerToken, ownerApi, setOwnerToken, type OrgRow, type OrgUser, type OwnerMe, type OwnerRow, type OwnerStats, type WalletTxn } from "@/lib/owner";
 
 const credits = (n: number) => n.toLocaleString("en-IN", { maximumFractionDigits: 2 });
@@ -48,9 +51,11 @@ export default function OwnerPortal() {
   const [creating, setCreating] = useState(false);
   const [openId, setOpenId] = useState<number | null>(null);
   const [ownersOpen, setOwnersOpen] = useState(false);
+  const [view, setView] = useState<"companies" | "tickets">("companies");
   const me = useOwnerQuery<OwnerMe>(["me"], "/api/owner/me", !!getOwnerToken());
   const stats = useOwnerQuery<OwnerStats>(["stats"], "/api/owner/stats", !!me.data);
   const orgs = useOwnerQuery<OrgRow[]>(["orgs", q], `/api/owner/orgs${q.trim() ? `?q=${encodeURIComponent(q.trim())}` : ""}`, !!me.data);
+  const activeTickets = useOwnerTickets({ status_: "active" }, !!me.data);
 
   if (!getOwnerToken()) return <Navigate to="/owner/login" replace />;
   if (me.isLoading) return <PageLoader />;
@@ -84,6 +89,24 @@ export default function OwnerPortal() {
       </header>
 
       <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
+        <div className="mb-6 inline-flex rounded-xl bg-stone-100 p-1">
+          {(
+            [
+              ["companies", "Companies", null],
+              ["tickets", "Support tickets", activeTickets.data?.length || null],
+            ] as const
+          ).map(([k, label, n]) => (
+            <button
+              key={k}
+              onClick={() => setView(k)}
+              className={cn("inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-semibold transition", view === k ? "bg-white text-stone-900 shadow-sm" : "text-stone-500 hover:text-stone-700")}
+            >
+              {k === "tickets" ? <LifeBuoy className="size-4" /> : <Building2 className="size-4" />} {label}
+              {n ? <span className="rounded-full bg-rose-500 px-1.5 text-[10px] font-bold text-white">{n}</span> : null}
+            </button>
+          ))}
+        </div>
+        {view === "tickets" ? <OwnerTickets orgs={orgs.data ?? []} /> : (<>
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <Stat icon={Building2} label="Companies" value={s ? `${s.active_companies} / ${s.companies}` : "…"} hint="active / total" />
           <Stat icon={Users} label="Users" value={s ? String(s.users) : "…"} />
@@ -144,6 +167,7 @@ export default function OwnerPortal() {
             </div>
           )}
         </div>
+        </>)}
       </main>
 
       <CreateCompany open={creating} onClose={() => setCreating(false)} onCreated={(id) => setOpenId(id)} />

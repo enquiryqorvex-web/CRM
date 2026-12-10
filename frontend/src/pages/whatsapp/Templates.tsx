@@ -462,9 +462,8 @@ export default function WaTemplatesPage() {
 
   return (
     <div className="animate-fade-in">
-      <WaModeBanner />
       <PageHeader
-        title="Message templates"
+        title="Message Templates"
         subtitle="Meta must approve a template before you can use it to start a chat (after 24 hours of silence) or in a bulk campaign."
         actions={
           <>
@@ -481,6 +480,7 @@ export default function WaTemplatesPage() {
           </>
         }
       />
+      <WaModeBanner />
 
       <div className="mb-3 flex gap-1 overflow-x-auto rounded-xl bg-stone-100 p-1 [scrollbar-width:none] sm:w-fit" role="tablist" aria-label="Template type">
         {(["all", ...KINDS.map((k) => k.key)] as const).map((k) => (
@@ -502,7 +502,7 @@ export default function WaTemplatesPage() {
           <button
             key={k}
             onClick={() => setFilter(k)}
-            className={cn("chip", filter === k ? "border-ink-950 bg-ink-950 text-white" : "border-stone-200 bg-white text-stone-600 hover:border-stone-300")}
+            className={cn("chip", filter === k ? "border-transparent bg-qorvex text-white" : "border-stone-200 bg-white text-stone-600 hover:border-stone-300")}
           >
             {k === "all" ? "All" : k === "PENDING" ? "In review" : k.charAt(0) + k.slice(1).toLowerCase()}
             <span className="opacity-60">{byType.filter((t) => k === "all" || t.status === k).length}</span>

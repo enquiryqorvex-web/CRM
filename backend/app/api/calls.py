@@ -51,6 +51,9 @@ class CallOut(BaseModel):
     stt_model: str | None
     llm_model: str | None
     has_audio: bool
+    origin: Literal["upload", "phone"] = "upload"
+    call_at: datetime | None = None
+    direction: str | None = None
     created_at: datetime
     applied_at: datetime | None
 
@@ -89,6 +92,9 @@ def call_out(c: CallAnalysis) -> CallOut:
         stt_model=c.stt_model,
         llm_model=c.llm_model,
         has_audio=bool(c.audio_path and Path(c.audio_path).exists()),
+        origin="phone" if c.origin == "phone" else "upload",
+        call_at=c.call_at,
+        direction=c.direction,
         created_at=c.created_at,
         applied_at=c.applied_at,
     )
@@ -110,6 +116,33 @@ def ai_status(_: CurrentUser):
 
 
 # ---------------------------------------------------------------- create
+async def save_audio_upload(file: UploadFile, org_id: int) -> Path:
+    """Stream an uploaded recording to uploads/<org>/<random><ext>, enforcing type and size limits."""
+    s = get_settings()
+    ext = Path(file.filename or "").suffix.lower()
+    if ext not in AUDIO_EXTENSIONS:
+        raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, f"Unsupported audio type '{ext}'. Use MP3, M4A, WAV, OGG, AMR or similar.")
+    folder = Path(s.upload_dir) / str(org_id)
+    folder.mkdir(parents=True, exist_ok=True)
+    dest = folder / f"{uuid.uuid4().hex}{ext}"
+    limit = s.max_upload_mb * 1024 * 1024
+    size = 0
+    try:
+        with dest.open("wb") as out:
+            while chunk := await file.read(1024 * 1024):
+                size += len(chunk)
+                if size > limit:
+                    raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, f"Recording is larger than {s.max_upload_mb} MB.")
+                out.write(chunk)
+    except HTTPException:
+        dest.unlink(missing_ok=True)
+        raise
+    if size == 0:
+        dest.unlink(missing_ok=True)
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "The uploaded file is empty.")
+    return dest
+
+
 @router.post("/leads/{lead_id}/calls", response_model=CallOut, status_code=201)
 async def create_call(
     lead_id: int,
@@ -121,7 +154,6 @@ async def create_call(
     consent: bool = Form(False),
 ):
     lead = get_lead_or_404(db, user, lead_id)
-    s = get_settings()
     text = (transcript or "").strip()
     has_file = file is not None and bool(file.filename)
     if has_file == bool(text):
@@ -131,27 +163,7 @@ async def create_call(
     if has_file:
         if not consent:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Confirm that the customer consented to recording.")
-        ext = Path(file.filename).suffix.lower()
-        if ext not in AUDIO_EXTENSIONS:
-            raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, f"Unsupported audio type '{ext}'. Use MP3, M4A, WAV, OGG, AMR or similar.")
-        folder = Path(s.upload_dir) / str(user.org_id)
-        folder.mkdir(parents=True, exist_ok=True)
-        dest = folder / f"{uuid.uuid4().hex}{ext}"
-        limit = s.max_upload_mb * 1024 * 1024
-        size = 0
-        try:
-            with dest.open("wb") as out:
-                while chunk := await file.read(1024 * 1024):
-                    size += len(chunk)
-                    if size > limit:
-                        raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, f"Recording is larger than {s.max_upload_mb} MB.")
-                    out.write(chunk)
-        except HTTPException:
-            dest.unlink(missing_ok=True)
-            raise
-        if size == 0:
-            dest.unlink(missing_ok=True)
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "The uploaded file is empty.")
+        dest = await save_audio_upload(file, user.org_id)
         call.source, call.audio_path, call.original_filename = "audio", str(dest), file.filename[:255]
     else:
         if len(text) < MIN_TRANSCRIPT_CHARS:

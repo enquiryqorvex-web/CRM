@@ -100,8 +100,10 @@ export function WaModeBanner() {
   if (a.mode === "live" && a.status === "connected") return null;
   const test = a.mode === "test";
   return (
-    <div className={cn("mb-4 flex flex-col gap-2 rounded-xl border px-4 py-3 text-sm sm:flex-row sm:items-center", test ? "border-amber-200 bg-amber-50 text-amber-900" : "border-rose-200 bg-rose-50 text-rose-900")}>
-      {test ? <FlaskConical className="size-4 shrink-0" /> : <TriangleAlert className="size-4 shrink-0" />}
+    <div className={cn("mb-6 flex flex-col gap-3 rounded-2xl border px-4 py-3 text-sm shadow-card sm:flex-row sm:items-center", test ? "border-amber-200/80 bg-linear-to-r from-amber-50 to-white text-amber-900" : "border-rose-200/80 bg-linear-to-r from-rose-50 to-white text-rose-900")}>
+      <span className={cn("tile3d grid size-8 shrink-0 place-items-center rounded-xl text-white", test ? "bg-linear-to-br from-amber-300 to-amber-500 shadow-amber-500/40" : "bg-linear-to-br from-rose-400 to-rose-600 shadow-rose-500/40")}>
+        {test ? <FlaskConical className="size-4" /> : <TriangleAlert className="size-4" />}
+      </span>
       <p className="min-w-0 flex-1">
         {test ? (
           <>
@@ -114,7 +116,7 @@ export function WaModeBanner() {
         )}
       </p>
       {isManager && (
-        <Link to="/whatsapp/settings" className="shrink-0 font-semibold underline underline-offset-2">
+        <Link to="/whatsapp/settings" className="btn-outline shrink-0 px-3 py-1.5 text-xs">
           {test ? "Connect number" : "Open settings"}
         </Link>
       )}

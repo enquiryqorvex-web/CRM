@@ -708,8 +708,8 @@ function SimulatorTab({ a }: { a: WaAccount }) {
         <h3 className="mb-2 font-bold text-stone-900">What happens</h3>
         <ul className="list-disc space-y-1.5 pl-4">
           <li>The message lands in the Inbox as if it came from WhatsApp.</li>
-          <li>A new number becomes a lead (if auto-create is on in AI Assistant).</li>
-          <li>If the AI Assistant is on, it replies in a few seconds.</li>
+          <li>A new number becomes a lead (if auto-create is on in Auto-Reply AI).</li>
+          <li>If Auto-Reply AI is on, it replies in a few seconds.</li>
           <li>Hand-off words like "manager" flag the chat for a person.</li>
           <li>"STOP" opts the number out of campaigns.</li>
         </ul>
@@ -742,7 +742,7 @@ export default function WaSettingsPage() {
 
   return (
     <div className="animate-fade-in">
-      <PageHeader title="WhatsApp settings & API" subtitle="Connect your WhatsApp Business number from Meta, set up the webhook and use the API." />
+      <PageHeader title="WhatsApp Setup" subtitle="Connect your WhatsApp Business number from Meta, set up the webhook and use the API." />
       <div className="mb-6 flex gap-1 overflow-x-auto rounded-xl bg-stone-100 p-1">
         {TABS.map((t) => (
           <button

@@ -10,7 +10,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.ai.pipeline import recover_interrupted
 from app.api import attendance, auth, calls, copilot, hr, insights, leads, live, monitoring, owner, reports, research, tasks
 from app.api import settings as org_settings
-from app.api import whatsapp
+from app.api import email as email_api
+from app.api import agreements, invoices
+from app.api import sla as sla_api
+from app.api import integrations
+from app.api import phone, telephony, tickets, whatsapp
 from app.core.config import get_settings
 from app.core.database import Base, add_missing_columns, engine
 from app.monitoring import hr_loop
@@ -78,7 +82,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-for r in (auth.router, leads.router, tasks.router, insights.router, calls.router, research.router, copilot.router, reports.router, live.router, owner.router, org_settings.router, hr.router, attendance.router, monitoring.router, whatsapp.router):
+for r in (auth.router, leads.router, tasks.router, insights.router, calls.router, research.router, copilot.router, reports.router, live.router, owner.router, org_settings.router, hr.router, attendance.router, monitoring.router, whatsapp.router, phone.router, telephony.router, tickets.router, tickets.owner_router, email_api.router, email_api.lead_router, invoices.router, invoices.billing_router, agreements.router, agreements.public_router, sla_api.router, integrations.router, integrations.capture_router):
     app.include_router(r)
 
 

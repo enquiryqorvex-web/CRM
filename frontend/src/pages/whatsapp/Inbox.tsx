@@ -92,7 +92,7 @@ export default function WaInboxPage() {
   };
 
   return (
-    <div className="flex min-h-[520px] flex-col animate-fade-in h-[calc(100dvh-6rem)] sm:h-[calc(100dvh-7rem)] lg:h-[calc(100dvh-8rem)]">
+    <div className="flex min-h-[520px] flex-col animate-fade-in h-[calc(100dvh-6rem)] sm:h-[calc(100dvh-7rem)] lg:h-[calc(100dvh-12rem)]">
       <WaModeBanner />
       <div className="card flex min-h-0 flex-1 overflow-hidden">
         {/* ---------------- list */}
@@ -122,7 +122,7 @@ export default function WaInboxPage() {
                     onClick={() => setFilter(f.key)}
                     className={cn(
                       "chip shrink-0 whitespace-nowrap py-1",
-                      filter === f.key ? "border-ink-950 bg-ink-950 text-white" : "border-stone-200 bg-white text-stone-600 hover:border-stone-300",
+                      filter === f.key ? "border-transparent bg-qorvex text-white" : "border-stone-200 bg-white text-stone-600 hover:border-stone-300",
                     )}
                   >
                     {f.label}
@@ -423,7 +423,7 @@ function ThreadHeader({ c, onBack, onPanel, panelOpen }: { c: WaConversation; on
 function SenderLabel({ m }: { m: WaMessage }) {
   if (m.direction === "in") return null;
   const map: Record<WaMessage["sender"], React.ReactNode> = {
-    assistant: <><Bot className="size-3" /> AI Assistant</>,
+    assistant: <><Bot className="size-3" /> Auto-Reply AI</>,
     campaign: <><Megaphone className="size-3" /> Campaign</>,
     api: <><Plug className="size-3" /> API</>,
     flow: <><Workflow className="size-3" /> Flow bot</>,

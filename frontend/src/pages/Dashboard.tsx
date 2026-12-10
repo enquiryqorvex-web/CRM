@@ -13,7 +13,7 @@ import {
   Trophy,
   type LucideIcon,
 } from "lucide-react";
-import { Avatar, PageHeader, PageLoader, ScoreBadge } from "@/components/ui";
+import { Avatar, PageHeader, PageLoader, ScoreBadge, StatTile as SharedStatTile } from "@/components/ui";
 import type { Lead } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { STAGE_MAP } from "@/lib/constants";
@@ -29,41 +29,9 @@ function greeting() {
   return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
 }
 
-function StatTile({
-  icon: Icon,
-  label,
-  value,
-  sub,
-  tone = "brand",
-  to,
-}: {
-  icon: LucideIcon;
-  label: string;
-  value: string | number;
-  sub?: string;
-  tone?: "brand" | "emerald" | "amber" | "rose" | "sky";
-  to?: string;
-}) {
-  const tones = {
-    brand: "bg-brand-50 text-brand-600",
-    emerald: "bg-emerald-50 text-emerald-600",
-    amber: "bg-amber-50 text-amber-600",
-    rose: "bg-rose-50 text-rose-600",
-    sky: "bg-sky-50 text-sky-600",
-  };
-  const body = (
-    <div className="card h-full p-5 transition hover:shadow-pop">
-      <div className="flex items-center justify-between">
-        <p className="text-xs font-semibold text-stone-500">{label}</p>
-        <span className={cn("grid size-8 place-items-center rounded-lg", tones[tone])}>
-          <Icon className="size-4" />
-        </span>
-      </div>
-      <p className="mt-3 text-[28px] font-extrabold leading-none tracking-tight text-stone-900 tabular-nums">{value}</p>
-      {sub && <p className="mt-2 text-xs text-stone-500">{sub}</p>}
-    </div>
-  );
-  return to ? <Link to={to}>{body}</Link> : body;
+/** Dashboard headline number: the shared tile, with its icon and an optional link. */
+function StatTile({ icon: Icon, label, value, sub, to }: { icon: LucideIcon; label: string; value: string | number; sub?: string; tone?: string; to?: string }) {
+  return <SharedStatTile icon={<Icon />} label={label} value={value} hint={sub} to={to} className="h-full p-5" />;
 }
 
 function CardTitle({ title, hint, action }: { title: string; hint?: string; action?: React.ReactNode }) {

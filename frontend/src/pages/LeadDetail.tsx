@@ -18,6 +18,8 @@ import { LeadContactBar } from "@/components/LeadContactBar";
 import { LogCallPanel } from "@/components/LogCallPanel";
 import { CallIntelligence } from "@/components/CallIntelligence";
 import { LiveCallCoach } from "@/components/LiveCallCoach";
+import { CallButton } from "@/components/CallDialer";
+import { useTelephonyStatus } from "@/lib/phone";
 import { LeadBriefCard } from "@/components/LeadBriefCard";
 import { Avatar, Modal, PageLoader, ScoreBadge } from "@/components/ui";
 import { api, errorMessage, type Activity, type Lead, type Stage } from "@/lib/api";
@@ -29,6 +31,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { CustomFieldList } from "@/components/CustomFields";
 import { EditLeadModal } from "@/components/EditLeadModal";
 import { TemperaturePill } from "@/components/Temperature";
+import { LeadInvoicesCard } from "@/components/invoices";
+import { LeadAgreementsCard, LeadSlaBanner } from "@/components/agreements";
 
 const ACT_ICON = { call: Phone, note: StickyNote, whatsapp: MessageCircle, email: Mail, stage_change: RefreshCw, system: Clock };
 const ACT_TONE = {
@@ -185,6 +189,7 @@ function Detail({ label, children, wide }: { label: string; children: React.Reac
 export default function LeadDetailPage() {
   const id = Number(useParams().id);
   const { user, isManager } = useAuth();
+  const telephony = useTelephonyStatus();
   const lead = useLead(id);
   const acts = useActivities(id);
   const callList = useLeadCalls(id);
@@ -246,6 +251,8 @@ export default function LeadDetailPage() {
         <span className="truncate font-medium text-stone-800">{l.name}</span>
       </nav>
 
+      <LeadSlaBanner leadId={l.id} />
+
       {/* Header */}
       <div className="card">
         <div className="flex flex-wrap items-start gap-4 p-6 pb-5">
@@ -281,7 +288,8 @@ export default function LeadDetailPage() {
             </p>
           </div>
           <div className="flex w-full gap-2 sm:w-auto">
-            <LeadContactBar lead={l} from={user?.name} className="flex flex-1 gap-2 max-sm:[&>a]:flex-1 max-sm:[&>a]:px-3 sm:flex-none" />
+            <CallButton lead={l} />
+            <LeadContactBar lead={l} from={user?.name} hideCall={!!telephony.data?.enabled} className="flex flex-1 gap-2 max-sm:[&>a]:flex-1 max-sm:[&>a]:px-3 sm:flex-none" />
             <button className="btn-outline px-3" onClick={() => setEditing(true)} title="Edit lead" aria-label="Edit lead">
               <Pencil className="size-4" />
             </button>
@@ -314,7 +322,7 @@ export default function LeadDetailPage() {
               >
                 {t.label}
                 {t.count != null && t.count > 0 && (
-                  <span className={cn("rounded-full px-1.5 text-[11px] tabular-nums", tab === t.key ? "bg-stone-900 text-white" : "bg-stone-100 text-stone-500")}>{t.count}</span>
+                  <span className={cn("rounded-full px-1.5 text-[11px] tabular-nums", tab === t.key ? "bg-qorvex text-white" : "bg-stone-100 text-stone-500")}>{t.count}</span>
                 )}
                 {t.dot && <span className="size-1.5 rounded-full bg-amber-500" title="Waiting for your review" />}
                 {tab === t.key && <span className="absolute inset-x-3 -bottom-px h-0.5 rounded-full bg-stone-900" />}
@@ -410,6 +418,8 @@ export default function LeadDetailPage() {
             </h3>
             <CustomFieldList values={l.custom_fields} />
           </div>
+          <LeadInvoicesCard lead={l} />
+          <LeadAgreementsCard lead={l} />
         </aside>
       </div>
 

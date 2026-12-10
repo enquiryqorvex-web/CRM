@@ -55,17 +55,17 @@ function Balance() {
         const b = bal.data[k];
         const quota = b.quota ?? 0;
         return (
-          <div key={k} className="card p-4">
-            <p className="flex items-center justify-between text-xs font-semibold text-stone-500">
+          <div key={k} className="stat-tile">
+            <p className="stat-label relative flex items-center justify-between">
               {b.label}
               <span className={cn("rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase", TYPE_TONE[k])}>{LEAVE_LABEL[k]}</span>
             </p>
-            <p className="mt-1 text-2xl font-bold tabular-nums text-stone-900">
+            <p className="stat-value relative">
               {b.available ?? 0}
               <span className="ml-1 text-sm font-medium text-stone-400">/ {quota} left</span>
             </p>
-            <div className="mt-2 flex h-1.5 overflow-hidden rounded-full bg-stone-100">
-              <div className="bg-stone-800" style={{ width: `${(b.used / (quota || 1)) * 100}%` }} />
+            <div className="relative mt-2.5 flex h-1.5 overflow-hidden rounded-full bg-stone-100">
+              <div className="bg-brand-600" style={{ width: `${(b.used / (quota || 1)) * 100}%` }} />
               <div className="bg-amber-400" style={{ width: `${(b.pending / (quota || 1)) * 100}%` }} />
             </div>
             <p className="mt-1.5 text-[11px] text-stone-400">
@@ -232,7 +232,7 @@ function ApplyModal({ open, onClose, editing }: { open: boolean; onClose: () => 
               const a = bal?.[t]?.available;
               return (
                 <button type="button" key={t} onClick={() => setF({ ...f, leave_type: t })}
-                  className={cn("rounded-xl border px-3 py-2 text-left text-sm transition", f.leave_type === t ? "border-stone-900 bg-stone-900 text-white" : "border-stone-200 hover:border-stone-300")}>
+                  className={cn("rounded-xl border px-3 py-2 text-left text-sm transition", f.leave_type === t ? "border-transparent bg-qorvex text-white" : "border-stone-200 hover:border-stone-300")}>
                   <span className="block font-semibold">{LEAVE_LABEL[t]}</span>
                   <span className={cn("text-[11px]", f.leave_type === t ? "text-stone-300" : "text-stone-400")}>
                     {t === "permission" ? "A few hours" : t === "wfh" ? "Counts as worked" : a == null ? "No limit" : `${a} left`}
@@ -285,7 +285,7 @@ function ApplyModal({ open, onClose, editing }: { open: boolean; onClose: () => 
                 return (
                   <button type="button" key={a.id}
                     onClick={() => { setTouched(true); setF({ ...f, approver_ids: on ? approverIds.filter((x) => x !== a.id) : [...approverIds, a.id] }); }}
-                    className={cn("inline-flex items-center gap-1.5 rounded-full py-1 pl-1 pr-3 text-xs font-semibold ring-1", on ? "bg-stone-900 text-white ring-stone-900" : "bg-white text-stone-600 ring-stone-200 hover:ring-stone-300")}>
+                    className={cn("inline-flex items-center gap-1.5 rounded-full py-1 pl-1 pr-3 text-xs font-semibold ring-1", on ? "bg-qorvex text-white ring-stone-900" : "bg-white text-stone-600 ring-stone-200 hover:ring-stone-300")}>
                     <Avatar name={a.name} size="sm" /> {a.name}{a.reports_to && <span className={on ? "text-stone-300" : "text-stone-400"}>· your manager</span>}
                   </button>
                 );

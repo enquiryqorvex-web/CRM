@@ -48,6 +48,7 @@ with TestClient(app) as c:
     s2 = {k: v for k, v in s.items() if k not in ("leave_types", "timezone", "today", "livekit_configured", "can_edit")}
     s2["grace_min"] = 10
     s2["checkin_window"] = False  # tests run at any time of day; the window is tested on its own below
+    s2["late_checkin_approval"] = False  # tested on its own in test_late_checkin.py
     ok(c.put("/api/hr/settings", headers=M, json=s2).status_code == 403, "manager can't change HR rules (admin only)")
     ok(c.put("/api/hr/settings", headers=A, json=s2).json()["grace_min"] == 10, "admin updates settings")
     ok(len(c.get("/api/hr/settings", headers=P).json()["holidays"]) == 4, "holidays kept when settings saved")

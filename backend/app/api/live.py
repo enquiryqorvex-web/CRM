@@ -76,9 +76,60 @@ def _gemini_transcribe(data: bytes, mime: str, language: str, context: str) -> t
         "Transcribe exactly what is said. " + SCRIPT_RULE[language] + " "
         "If you can tell who is speaking, start each line with 'Rep:' (the salesperson) or 'Customer:'. "
         "Output ONLY the transcript. If there is no clear speech, output nothing. Never add words that were not said.\n"
+        "The clip may start in the middle of a sentence that began in the previous clip: write only the words "
+        "spoken inside this clip, never the earlier part again.\n"
         f"Previous words, for context only (do not repeat them): {context or '(start of call)'}"
     )
     return llm.transcribe_audio(data=data, mime_type=mime, instructions=instructions), None
+
+
+_LABEL = re.compile(r"^\s*(rep|customer)\s*:\s*", re.IGNORECASE)
+_WORD = re.compile(r"[\w']+")
+_ANY_LABEL = re.compile(r"\b(rep|customer)\s*:", re.IGNORECASE)
+_STAMP = re.compile(r"\[\d{1,2}:\d{2}\]")  # "[00:16]" line stamps in the context
+
+
+def _words(text: str) -> list[str]:
+    return [w.lower() for w in _WORD.findall(_ANY_LABEL.sub(" ", _STAMP.sub(" ", text)))]
+
+
+def drop_repeat(text: str, context: str) -> str:
+    """Remove words the model copied from the previous clips.
+
+    A clip often starts mid-sentence, and the model tends to rewrite the whole sentence (or the whole context when
+    the clip is silent) even when told not to. Whatever this clip starts with that was already heard is cut, and a
+    clip made only of earlier phrases is dropped.
+    """
+    new, old = _words(text), _words(context)[-80:]
+    if not new or len(old) < 3:
+        return text
+    old_tail = " " + " ".join(old) + " "
+    # Every 3-word piece was already heard (e.g. a silent clip answered with the context, lines re-ordered).
+    if len(new) >= 3 and all(" " + " ".join(new[i:i + 3]) + " " in old_tail for i in range(len(new) - 2)):
+        return ""
+    keep_from = 0
+    for k in range(len(new), 2, -1):  # longest prefix of the new text that already appeared near the end
+        if " " + " ".join(new[:k]) + " " in old_tail:
+            keep_from = k
+            break
+    if keep_from == 0:
+        return text
+    if keep_from >= len(new):
+        return ""
+    label_m = _LABEL.match(text)
+    label = label_m.group(0) if label_m else ""
+    body = text[len(label):]
+    spans = list(_WORD.finditer(body))
+    # labels later in the text also count as words in _words(); skip them when locating the cut
+    words_seen = 0
+    for m in spans:
+        if m.group(0).lower() in ("rep", "customer") and body[m.end():m.end() + 1] == ":":
+            continue
+        if words_seen == keep_from:
+            rest = body[m.start():]
+            return (label + rest[:1].upper() + rest[1:]).strip()
+        words_seen += 1
+    return ""
 
 
 class LiveText(BaseModel):
@@ -131,7 +182,7 @@ def live_transcribe(
     except AIError as e:
         code = status.HTTP_503_SERVICE_UNAVAILABLE if e.busy else status.HTTP_422_UNPROCESSABLE_CONTENT
         raise HTTPException(code, e.message) from e
-    text = text.strip()
+    text = drop_repeat(text.strip(), context[-300:])
     if _HALLUCINATIONS.match(text):
         text = ""
     return LiveText(text=text, language=lang)

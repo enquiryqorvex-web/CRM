@@ -69,7 +69,7 @@ export default function QueuePage() {
   return (
     <div className="animate-fade-in">
       <PageHeader
-        title="Call Queue"
+        title="Next Calls"
         subtitle="Ranked by urgency and AI priority score. Call, log the outcome in two taps, move on."
         actions={
           doneCount > 0 && (
@@ -97,7 +97,7 @@ export default function QueuePage() {
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-[280px_minmax(0,1fr)]">
           {/* Queue list */}
           {/* On phones the current lead comes first; the list sits below it. */}
-          <div className="card order-2 flex max-h-96 flex-col overflow-hidden lg:order-1 lg:max-h-[calc(100vh-200px)]">
+          <div className="card order-2 flex max-h-96 flex-col overflow-hidden lg:order-1 lg:max-h-[calc(100vh-264px)]">
             <div className="flex gap-2 border-b border-stone-100 p-4 text-xs font-semibold">
               <span className="rounded-lg bg-rose-50 px-2 py-1 text-rose-700">{counts.overdue} overdue</span>
               <span className="rounded-lg bg-amber-50 px-2 py-1 text-amber-700">{counts.today} today</span>

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { AlertTriangle, CheckCircle2, Copy, Loader2, Printer, RefreshCw, Sparkles, Star, Target } from "lucide-react";
 import { toast } from "sonner";
-import { Avatar, PageHeader, PageLoader } from "@/components/ui";
+import { Avatar, PageHeader, PageLoader, StatTile } from "@/components/ui";
 import { errorMessage, type DailyReport } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { cn, inr, relTime } from "@/lib/format";
@@ -121,11 +121,7 @@ export default function DailyReportPage() {
 
       <div className={cn("grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-6", isFetching && "opacity-60")}>
         {tiles.map((x) => (
-          <div key={x.label} className="card p-4">
-            <p className="text-xs font-semibold text-stone-500">{x.label}</p>
-            <p className="mt-2 text-2xl font-extrabold tabular-nums text-stone-900">{x.value}</p>
-            <p className={cn("mt-1 text-xs", x.warn ? "font-semibold text-rose-600" : "text-stone-500")}>{x.sub}</p>
-          </div>
+          <StatTile key={x.label} label={x.label} value={x.value} hint={<span className={cn(x.warn && "font-semibold text-rose-600")}>{x.sub}</span>} />
         ))}
       </div>
 
@@ -171,7 +167,7 @@ export default function DailyReportPage() {
                   ))}
                 </ul>
               )}
-              <div className="rounded-xl bg-ink-950 p-4 text-sm text-white">
+              <div className="rounded-xl bg-qorvex-deep p-4 text-sm text-white">
                 <p className="mb-2 flex items-center gap-1.5 text-xs font-bold text-brand-400">
                   <Target className="size-3.5" /> Tomorrow's focus
                 </p>

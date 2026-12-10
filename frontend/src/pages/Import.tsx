@@ -59,7 +59,7 @@ export default function ImportPage() {
   }
 
   return (
-    <div className="mx-auto max-w-3xl animate-fade-in">
+    <div className="max-w-4xl animate-fade-in">
       <PageHeader title="Import leads" subtitle="Drop in any Excel or CSV. Qorvex finds the columns, cleans phone numbers and skips duplicates." />
 
       <div className="card space-y-6 p-6">

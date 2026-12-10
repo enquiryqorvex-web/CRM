@@ -235,9 +235,8 @@ export default function WaFlowsPage() {
 
   return (
     <div className="animate-fade-in">
-      <WaModeBanner />
       <PageHeader
-        title="Flow Templates"
+        title="Chat Flows"
         subtitle="Ready-made WhatsApp conversations: a keyword starts the flow, customers tap options, answers are saved into the lead."
         actions={
           isManager && (
@@ -252,6 +251,7 @@ export default function WaFlowsPage() {
           )
         }
       />
+      <WaModeBanner />
 
       <label className="relative mb-4 block sm:w-80">
         <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-stone-400" />

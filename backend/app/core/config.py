@@ -50,8 +50,12 @@ class Settings(BaseSettings):
     # Per model attempt; a hung model fails over to the next one instead of blocking the user.
     llm_timeout_seconds: int = 45
 
-    # ---------------- AI: Speech-to-text (local Whisper) ----------------
-    stt_provider: Literal["local_whisper", "none"] = "local_whisper"
+    # ---------------- AI: Speech-to-text for recorded calls ----------------
+    # local_whisper: free and private, but needs RAM/CPU (a GPU for speed).
+    # gemini: recordings are sent to Google Gemini; works on small servers (Render free/starter).
+    stt_provider: Literal["local_whisper", "gemini", "none"] = "local_whisper"
+    # Gemini only: the longest a whole-call transcription may take before it is retried.
+    stt_gemini_timeout_seconds: int = 300
     # tiny | base | small | medium | large-v3 | large-v3-turbo  (bigger = better Tamil, slower)
     whisper_model: str = "small"
     whisper_device: Literal["auto", "cpu", "cuda"] = "auto"
@@ -82,6 +86,9 @@ class Settings(BaseSettings):
     # Public HTTPS address of this API, used for the webhook URL shown in WhatsApp Settings
     # (e.g. https://api.yourdomain.com). Empty = the address the browser used.
     public_api_url: str = ""
+    # Public address of the web app (e.g. https://app.yourdomain.com), used in agreement signing links
+    # sent by email. Empty = the address the browser used.
+    public_app_url: str = ""
     # Key for encrypting saved Meta tokens. Empty = derived from JWT_SECRET.
     wa_encryption_key: str = ""
     # Bulk campaigns: messages per second (Meta allows up to 80/s; stay well under it).

@@ -31,6 +31,7 @@ from app.hr_db import (
     OVERLAY_STATES,
     WORK_STATES,
     approved_leaves_on,
+    can_decide_late,
     check_out_record,
     close_logs,
     day_leave,
@@ -39,12 +40,14 @@ from app.hr_db import (
     logs_for,
     minutes_in,
     org_of,
+    pending_late_for,
     recompute_day,
     start_log,
+    team_lead_of,
     today_for,
     user_in_org,
 )
-from app.models import Attendance, Department, LeaveRequest, LeaveStatus, User
+from app.models import Attendance, Department, LeaveRequest, LeaveStatus, Role, User
 from app.services import org_tz
 
 router = APIRouter(prefix="/api/hr/attendance", tags=["attendance"])
@@ -54,7 +57,9 @@ HHMM = r"^([01]\d|2[0-3]):[0-5]\d$"
 STATUS_LABEL = {
     "present": "Present", "late": "Late", "half_day": "Half day", "wfh": "Work from home", "leave": "Leave", "absent": "Absent",
     "holiday": "Holiday", "weekly_off": "Weekly off", "not_in": "Not checked in", "none": "",
+    "pending": "Late - awaiting approval",
 }
+PENDING_MSG = "Your late check-in is waiting for approval"
 
 
 class Location(BaseModel):
@@ -62,6 +67,15 @@ class Location(BaseModel):
     lng: float | None = Field(None, ge=-180, le=180)
     accuracy: float | None = Field(None, ge=0, le=100000)
     note: str | None = Field(None, max_length=300)
+
+
+class CheckInIn(Location):
+    late_reason: str | None = Field(None, max_length=500)
+
+
+def _name(db: Session, user_id: int | None) -> str | None:
+    u = db.get(User, user_id) if user_id else None
+    return u.name if u else None
 
 
 def _hhmm(dt: datetime | None, tz) -> str | None:
@@ -100,6 +114,12 @@ def attendance_out(a: Attendance | None, s: dict, tz, hol: dict | None = None) -
         "in_location": {"lat": a.in_lat, "lng": a.in_lng, "accuracy": a.in_accuracy, "distance_m": d_in, "in_office": in_office} if a.in_lat is not None else None,
         "out_location": {"lat": a.out_lat, "lng": a.out_lng, "accuracy": a.out_accuracy, "distance_m": d_out, "in_office": out_office} if a.out_lat is not None else None,
         "note": a.note,
+        "late_min": max(0, round((a.check_in_at - local_at(a.day, s["work_start"], tz)).total_seconds() / 60)) if working else 0,
+        "late_reason": a.late_reason,
+        "approval_status": a.approval_status,
+        "approval_at": a.approval_at,
+        "approval_note": a.approval_note,
+        "approval_by_id": a.approval_by_id,
     }
 
 
@@ -115,6 +135,8 @@ def _today_record(db: Session, user: User, today: date) -> Attendance | None:
 def _close_stale(db: Session, user: User, today: date, s: dict, tz) -> None:
     """A check-in left open from an earlier day is closed at the person's last heartbeat (capped at the hard check-out)."""
     for a in db.scalars(select(Attendance).where(Attendance.user_id == user.id, Attendance.day < today, Attendance.check_out_at.is_(None))):
+        if a.approval_status == "pending":
+            continue  # waits for its approver; settled in decide_late
         cap = local_at(a.day, s["hard_checkout"], tz)
         check_out_record(db, a, min(last_seen(user, a), cap), s, auto=True)
 
@@ -137,8 +159,11 @@ def my_today(db: DB, user: CurrentUser):
     opens, closes = checkin_window(today, s, working, tz)
     logs = logs_for(db, user.id, today)
     prev = db.scalar(select(Attendance).where(Attendance.user_id == user.id, Attendance.day < today).order_by(Attendance.day.desc()).limit(1))
-    flag_prev = prev if prev and (prev.check_out_at is None or prev.auto_checkout) and prev.day >= today - timedelta(days=3) and not prev.status_locked else None
-    block = None if a else _checkin_block(s, now, opens, closes, lv, perm, tz)
+    flag_prev = prev if prev and (prev.check_out_at is None or prev.auto_checkout) and prev.day >= today - timedelta(days=3) and not prev.status_locked and prev.approval_status != "pending" else None
+    late_now = a is None and _late_needs_ok(user, s, now, working, lv, perm, tz)
+    block = None if a else _checkin_block(s, now, opens, closes, lv, perm, tz, late_ok=late_now)
+    pending = bool(a and a.approval_status == "pending")
+    tl = team_lead_of(db, user) if (late_now or (a and a.approval_status)) else None
     work_end = local_at(today, s["work_end"], tz)
     return {
         "today": today,
@@ -155,8 +180,13 @@ def my_today(db: DB, user: CurrentUser):
         "window": {"enabled": s["checkin_window"], "opens_at": opens, "closes_at": closes},
         "can_check_in": a is None and block is None,
         "check_in_block": block,
+        "needs_late_reason": late_now and block is None,
+        "late_by_min": max(0, round((now - local_at(today, s["work_start"], tz)).total_seconds() / 60)) if late_now else 0,
+        "approver": tl.name if tl else "an admin",
+        "approval_pending": pending,
+        "approval_by": _name(db, a.approval_by_id) if a and a.approval_by_id else None,
         "past_work_end": now > work_end,
-        "presence": user.presence if a and not a.check_out_at else "offline",
+        "presence": user.presence if a and not a.check_out_at and not pending else "offline",
         "break_used_min": round(minutes_in(logs, "break", (a.check_out_at if a and a.check_out_at else now))) if a else 0,
         "max_break_min": s["max_break_min"],
         "record": attendance_out(a, s, tz, hol),
@@ -165,20 +195,28 @@ def my_today(db: DB, user: CurrentUser):
     }
 
 
-def _checkin_block(s: dict, now: datetime, opens: datetime, closes: datetime, lv: LeaveRequest | None, perm: LeaveRequest | None, tz) -> str | None:
+def _late_needs_ok(user: User, s: dict, now: datetime, working: bool, lv: LeaveRequest | None, perm: LeaveRequest | None, tz) -> bool:
+    """Checking in now is late and must be approved: after work_start + grace on a working day, not covered by a
+    permission or half-day leave. Admins have nobody above them, so theirs never waits."""
+    if not s.get("late_checkin_approval") or not working or user.role == Role.admin or perm or (lv and lv.half_day):
+        return False
+    return is_late(now.astimezone(tz), s)
+
+
+def _checkin_block(s: dict, now: datetime, opens: datetime, closes: datetime, lv: LeaveRequest | None, perm: LeaveRequest | None, tz, late_ok: bool = False) -> str | None:
     if lv and lv.leave_type != "wfh" and not lv.half_day:
         return "You're on approved leave today"
     if not s["checkin_window"]:
         return None
     if now < opens:
         return f"Check-in opens at {_hhmm(opens, tz)}"
-    if now > closes and not perm and not (lv and lv.half_day):
+    if now > closes and not perm and not (lv and lv.half_day) and not late_ok:
         return f"Check-in closed at {_hhmm(closes, tz)}. Apply for a permission to check in late."
     return None
 
 
 @router.post("/check-in", status_code=201)
-def check_in(body: Location, db: DB, user: CurrentUser):
+def check_in(body: CheckInIn, db: DB, user: CurrentUser):
     org = org_of(db, user)
     s, tz, today = settings_for(org), org_tz(org.timezone), today_for(org)
     now = utcnow()
@@ -189,15 +227,24 @@ def check_in(body: Location, db: DB, user: CurrentUser):
     leaves = approved_leaves_on(db, user.org_id, today).get(user.id)
     lv, perm = day_leave(leaves), day_permission(leaves)
     opens, closes = checkin_window(today, s, working, tz)
-    if block := _checkin_block(s, now, opens, closes, lv, perm, tz):
+    late = _late_needs_ok(user, s, now, working, lv, perm, tz)
+    if block := _checkin_block(s, now, opens, closes, lv, perm, tz, late_ok=late):
         raise HTTPException(status.HTTP_409_CONFLICT, block)
+    reason = (body.late_reason or "").strip()
+    if late and len(reason) < 5:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "You're late today. Tell your team lead why (at least a few words).")
     _close_stale(db, user, today, s, tz)
     a = Attendance(org_id=user.org_id, user_id=user.id, day=today, check_in_at=now, in_lat=body.lat, in_lng=body.lng, in_accuracy=body.accuracy,
                    note=body.note, status="wfh" if lv and lv.leave_type == "wfh" else "present")
     db.add(a)
     close_logs(db, user.id, WORK_STATES + OVERLAY_STATES, now)
-    start_log(db, user, today, "online", now)
-    user.presence, user.last_heartbeat_at = "online", now
+    if late:
+        # Not checked in yet: work starts when the TL / an admin approves.
+        a.late_reason, a.approval_status = reason, "pending"
+        user.presence = "offline"
+    else:
+        start_log(db, user, today, "online", now)
+        user.presence, user.last_heartbeat_at = "online", now
     db.commit()
     return my_today(db, user)
 
@@ -212,6 +259,8 @@ def check_out(body: Location, db: DB, user: CurrentUser):
         raise HTTPException(status.HTTP_409_CONFLICT, "Check in first")
     if a.check_out_at:
         raise HTTPException(status.HTTP_409_CONFLICT, "You have already checked out today")
+    if a.approval_status == "pending":
+        raise HTTPException(status.HTTP_409_CONFLICT, PENDING_MSG)
     a.out_lat, a.out_lng, a.out_accuracy = body.lat, body.lng, body.accuracy
     if body.note:
         a.note = ((a.note + " · ") if a.note else "") + body.note
@@ -232,6 +281,8 @@ def set_presence(body: PresenceIn, db: DB, user: CurrentUser):
     a = _today_record(db, user, today)
     if not a or a.check_out_at:
         raise HTTPException(status.HTTP_409_CONFLICT, "Check in first")
+    if a.approval_status == "pending":
+        raise HTTPException(status.HTTP_409_CONFLICT, PENDING_MSG)
     if user.presence == body.status and open_state(db, user):
         return my_today(db, user)
     now = utcnow()
@@ -300,6 +351,8 @@ def day_status(d: date, a: Attendance | None, leaves: list[LeaveRequest] | None,
     lv = day_leave(leaves)
     if a and a.status_locked:
         return a.status
+    if a and a.approval_status == "pending":
+        return "pending"
     if lv and lv.leave_type == "wfh":
         return "wfh"
     if lv and not (lv.half_day and a):
@@ -383,7 +436,7 @@ def build_report(db: Session, user: User, start: date | None, end: date | None, 
     for u in users:
         hol = holiday_map(s, u)
         mine = [x for x in leaves if x.user_id == u.id]
-        sm = {"present": 0, "late": 0, "wfh": 0, "half_day": 0, "leave": 0, "holiday": 0, "absent": 0, "short_days": 0, "hours": 0.0,
+        sm = {"present": 0, "late": 0, "pending": 0, "wfh": 0, "half_day": 0, "leave": 0, "holiday": 0, "absent": 0, "short_days": 0, "hours": 0.0,
               "break_min": 0, "idle_min": 0, "monitored_sec": 0, "unmonitored_sec": 0, "comp_off": 0.0, "auto_checkouts": 0, "working_days": 0, "attended": 0}
         rows = []
         for d in days:
@@ -479,6 +532,9 @@ def edit_record(body: RecordIn, db: DB, user: Manager):
     else:
         a.status, a.status_locked = body.status, True
     a.edited_by_id = user.id
+    if a.approval_status == "pending":  # a manager's correction settles a waiting late check-in
+        a.approval_status = "rejected" if body.status == "absent" else "approved"
+        a.approval_by_id, a.approval_at = user.id, utcnow()
     if body.note:
         a.note = ((a.note + " · ") if a.note else "") + body.note.strip()
     recompute_day(db, a, s)
@@ -543,3 +599,93 @@ def export_report(
     wb.save(buf)
     return Response(buf.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": f'attachment; filename="{name}.xlsx"'})
+
+
+# ---------------------------------------------------------------- late check-in approvals
+class LateDecisionIn(BaseModel):
+    approve: bool
+    note: str | None = Field(None, max_length=300)
+
+
+def _late_out(db: Session, a: Attendance, viewer: User, s: dict, tz) -> dict:
+    emp = db.get(User, a.user_id)
+    tl = team_lead_of(db, emp)
+    start = local_at(a.day, s["work_start"], tz)
+    return {
+        "id": a.id,
+        "user_id": emp.id,
+        "name": emp.name,
+        "designation": emp.designation,
+        "day": a.day,
+        "check_in_at": a.check_in_at,
+        "late_min": max(0, round((a.check_in_at - start).total_seconds() / 60)),
+        "reason": a.late_reason,
+        "status": a.approval_status,
+        "decided_by": _name(db, a.approval_by_id),
+        "decided_at": a.approval_at,
+        "note": a.approval_note,
+        "team_lead": tl.name if tl else None,
+        "can_decide": a.approval_status == "pending" and can_decide_late(db, viewer, emp),
+    }
+
+
+@router.get("/late-requests")
+def late_requests(db: DB, user: CurrentUser, scope: Literal["approvals", "mine", "all"] = "approvals", status_: Literal["pending", "decided", "any"] = "pending"):
+    """approvals = waiting for me; mine = my own late check-ins; all = everyone's (admins and managers)."""
+    org = org_of(db, user)
+    s, tz = settings_for(org), org_tz(org.timezone)
+    if scope == "approvals" and status_ == "pending":
+        rows = pending_late_for(db, user)
+    else:
+        q = select(Attendance).where(Attendance.org_id == user.org_id, Attendance.approval_status.is_not(None))
+        if scope == "mine":
+            q = q.where(Attendance.user_id == user.id)
+        elif scope == "all" and not is_manager(user):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Manager access required")
+        if status_ == "pending":
+            q = q.where(Attendance.approval_status == "pending")
+        elif status_ == "decided":
+            q = q.where(Attendance.approval_status != "pending")
+        rows = db.scalars(q.order_by(Attendance.check_in_at.desc()).limit(300)).all()
+        if scope == "approvals":  # decided ones I could have decided
+            rows = [a for a in rows if can_decide_late(db, user, db.get(User, a.user_id))]
+    return [_late_out(db, a, user, s, tz) for a in rows]
+
+
+@router.post("/late-requests/{attendance_id}/decision")
+def decide_late(attendance_id: int, body: LateDecisionIn, db: DB, user: CurrentUser):
+    """Approve: the check-in starts counting now (presence goes online). Reject: the day is marked absent."""
+    org = org_of(db, user)
+    s, tz, today = settings_for(org), org_tz(org.timezone), today_for(org)
+    a = db.get(Attendance, attendance_id)
+    if not a or a.org_id != user.org_id or a.approval_status is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Late check-in not found")
+    emp = db.get(User, a.user_id)
+    if not can_decide_late(db, user, emp):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only their team lead or an admin can decide this")
+    if a.approval_status != "pending":
+        raise HTTPException(status.HTTP_409_CONFLICT, "Already decided")
+    note = (body.note or "").strip() or None
+    if not body.approve and not note:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Add a note saying why it's rejected")
+    now = utcnow()
+    a.approval_status = "approved" if body.approve else "rejected"
+    a.approval_by_id, a.approval_at, a.approval_note = user.id, now, note
+    if body.approve:
+        if a.day == today and not a.check_out_at:
+            close_logs(db, emp.id, WORK_STATES + OVERLAY_STATES, now)
+            start_log(db, emp, today, "online", now, note="Late check-in approved")
+            emp.presence, emp.last_heartbeat_at = "online", now
+        elif not a.check_out_at:
+            # Decided after the day ended: we don't know when they left, so close at work end. Edit it if needed.
+            check_out_record(db, a, max(local_at(a.day, s["work_end"], tz), a.check_in_at), s, auto=True)
+            a.note = ((a.note + " · ") if a.note else "") + "Approved after the day ended; check-out set to work end"
+    else:
+        a.status, a.status_locked = "absent", True
+        if not a.check_out_at:
+            a.check_out_at = a.check_in_at
+            if a.day == today:
+                close_logs(db, emp.id, WORK_STATES + OVERLAY_STATES, now)
+                emp.presence = "offline"
+    db.commit()
+    return _late_out(db, a, user, s, tz)

@@ -85,7 +85,7 @@ export default function PipelinePage() {
   return (
     <div className="animate-fade-in">
       <PageHeader
-        title="Pipeline"
+        title="Deal Board"
         subtitle={`${inr(openValue)} open across ${leads.filter((l) => !["won", "lost"].includes(l.stage)).length} deals · drag cards to move stages`}
         actions={
           isManager && (
@@ -127,7 +127,7 @@ export default function PipelinePage() {
                   </div>
                   <span className="text-xs font-semibold tabular-nums text-stone-500">{inr(total)}</span>
                 </div>
-                <div className="flex max-h-[calc(100vh-260px)] min-h-32 flex-col gap-2.5 overflow-y-auto p-2.5">
+                <div className="flex max-h-[calc(100vh-260px)] lg:max-h-[calc(100vh-324px)] min-h-32 flex-col gap-2.5 overflow-y-auto p-2.5">
                   {(closed ? col.slice(0, 30) : col).map((l) => (
                     <LeadCard key={l.id} lead={l} onDragStart={(e) => e.dataTransfer.setData("text/lead-id", String(l.id))} />
                   ))}
