@@ -61,6 +61,11 @@ class Organization(Base):
     lead_fields: Mapped[list | None] = mapped_column(JSON, nullable=True)
     # HR rules (work hours, weekly off, holidays, leave quota, office location). None = defaults (app/hr.py).
     hr_settings: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    call_settings: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # calling from the CRM (see api/telephony.py)
+    email_settings: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # SMTP sender (see app/mail/service.py)
+    billing_profile: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # seller details on invoices (api/invoices.py)
+    agreement_settings: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # agreement template + provider signature (api/agreements.py)
+    sla_settings: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # response-time targets (app/sla/response.py)
 
     @property
     def lead_field_defs(self) -> list[dict]:
@@ -123,6 +128,7 @@ class Lead(Base):
 
     next_followup_at: Mapped[datetime | None] = mapped_column(UTCDateTime, index=True)
     last_contacted_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    first_response_at: Mapped[datetime | None] = mapped_column(UTCDateTime)  # first call/WhatsApp/email by the team (SLA)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
 
@@ -178,6 +184,10 @@ class CallAnalysis(Base):
     error: Mapped[str | None] = mapped_column(Text)
     stt_model: Mapped[str | None] = mapped_column(String(100))
     llm_model: Mapped[str | None] = mapped_column(String(100))
+    # upload = recording/transcript added in the CRM; phone = synced by the Qorvex phone app after a SIM call.
+    origin: Mapped[str] = mapped_column(String(10), default="upload", server_default="upload")
+    call_at: Mapped[datetime | None] = mapped_column(UTCDateTime)  # when the phone call happened (phone origin)
+    direction: Mapped[str | None] = mapped_column(String(10))  # outgoing | incoming (phone origin)
 
     activity_id: Mapped[int | None] = mapped_column(ForeignKey("activities.id"))
     applied_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
@@ -186,6 +196,40 @@ class CallAnalysis(Base):
 
     lead: Mapped[Lead] = relationship()
     user: Mapped[User | None] = relationship()
+
+
+class PhoneCallStatus(StrEnum):
+    analysing = "analysing"  # matched to a lead; a CallAnalysis was created
+    unmatched = "unmatched"  # recording kept until someone links it to a lead or creates one
+    logged = "logged"  # no recording / too short: kept as a call log entry only
+    discarded = "discarded"  # someone decided it isn't a sales call; audio deleted
+
+
+class PhoneCall(Base):
+    """One finished call reported by a call source (cloud telephony), plus its recording if any."""
+
+    __tablename__ = "phone_calls"
+    __table_args__ = (UniqueConstraint("user_id", "device_call_id", name="uq_phone_call_device_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    device_call_id: Mapped[str] = mapped_column(String(100))  # the call source's id for this call; makes reports idempotent
+    phone: Mapped[str | None] = mapped_column(String(20), index=True)  # normalised (+91...) or None
+    phone_raw: Mapped[str] = mapped_column(String(40))
+    direction: Mapped[str] = mapped_column(String(10))  # outgoing | incoming | missed | rejected
+    started_at: Mapped[datetime] = mapped_column(UTCDateTime, index=True)
+    duration_sec: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(12), index=True)
+    note: Mapped[str | None] = mapped_column(String(200))  # why it is unmatched / only logged
+    lead_id: Mapped[int | None] = mapped_column(ForeignKey("leads.id", ondelete="SET NULL"), index=True)
+    call_analysis_id: Mapped[int | None] = mapped_column(ForeignKey("call_analyses.id", ondelete="SET NULL"))
+    audio_path: Mapped[str | None] = mapped_column(String(500))  # only while unmatched; then moves to the analysis
+    original_filename: Mapped[str | None] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
+
+    user: Mapped[User] = relationship()
+    lead: Mapped[Lead | None] = relationship()
 
 
 class AIReport(Base):
@@ -297,6 +341,13 @@ class Attendance(Base):
     out_lng: Mapped[float | None] = mapped_column(Float)
     out_accuracy: Mapped[float | None] = mapped_column(Float)
     note: Mapped[str | None] = mapped_column(String(300))
+    # Late check-in approval (hr setting late_checkin_approval). None = not needed.
+    # pending: checked in late with a reason, waiting for the TL / admin; the day doesn't count until approved.
+    late_reason: Mapped[str | None] = mapped_column(String(500))
+    approval_status: Mapped[str | None] = mapped_column(String(20), index=True)  # pending | approved | rejected
+    approval_by_id: Mapped[int | None] = mapped_column(Integer)
+    approval_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    approval_note: Mapped[str | None] = mapped_column(String(300))
 
 
 class LeaveRequest(Base):
@@ -397,3 +448,18 @@ class MonitoringAudit(Base):
 
 # WhatsApp tables live in their own module; imported here so create_all() sees them.
 from app import wa_models  # noqa: E402,F401
+
+# Support tickets.
+from app import ticket_models  # noqa: E402,F401
+
+# Email templates and send log.
+from app import mail_models  # noqa: E402,F401
+
+# Invoices.
+from app import invoice_models  # noqa: E402,F401
+
+# Agreements (e-sign) and response-time SLA.
+from app import sla_models  # noqa: E402,F401
+
+# Lead integrations (JustDial, IndiaMART, Sheets, Meta, Shopify).
+from app import integration_models  # noqa: E402,F401

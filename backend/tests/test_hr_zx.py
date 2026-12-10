@@ -65,7 +65,7 @@ with TestClient(app) as c:
     ok((o.hour, o.minute, cl.hour, cl.minute) == (7, 30, 10, 50), "window 07:30-10:50 on working days")
     o, cl = checkin_window(today, st, False, IST)
     ok((cl.hour, cl.minute) == (12, 0), "longer window on off days")
-    save(weekly_off=[], checkin_window=True, work_start="00:00", work_end="00:30", hard_checkout="23:59", checkin_open_before_min=0, checkin_close_after_min=0, offday_close_after_min=0)
+    save(late_checkin_approval=False, weekly_off=[], checkin_window=True, work_start="00:00", work_end="00:30", hard_checkout="23:59", checkin_open_before_min=0, checkin_close_after_min=0, offday_close_after_min=0)
     t = c.get("/api/hr/attendance/me", headers=P).json()
     ok(not t["can_check_in"] and "closed" in t["check_in_block"], f"late check-in blocked: {t['check_in_block']}")
     ok(c.post("/api/hr/attendance/check-in", headers=P, json={"lat": 12.9, "lng": 80.2}).status_code == 409, "API refuses late check-in")

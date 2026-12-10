@@ -50,9 +50,9 @@ function LeadPicker({ value, onChange }: { value: Lead | null; onChange: (l: Lea
 export default function CopilotPage() {
   const [lead, setLead] = useState<Lead | null>(null);
   return (
-    <div className="mx-auto max-w-3xl animate-fade-in">
+    <div className="max-w-4xl animate-fade-in">
       <PageHeader
-        title="Sales Copilot"
+        title="Objection Coach"
         subtitle="Customer raised an objection? Type what they said and get three honest replies you can say right now."
       />
       <div className="card space-y-5 p-6">

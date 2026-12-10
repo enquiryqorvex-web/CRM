@@ -80,9 +80,9 @@ export default function LeadFieldsPage() {
   }
 
   return (
-    <div className="mx-auto max-w-4xl animate-fade-in">
+    <div className="max-w-5xl animate-fade-in">
       <PageHeader
-        title="Lead fields"
+        title="Lead Fields"
         subtitle="The extra details your business collects for every lead. They appear in Add lead, Edit lead, the lead page and the sample Excel."
         actions={
           <button className="btn-outline" onClick={() => downloadLeadTemplate().catch((e) => toast.error(errorMessage(e, "Download failed")))} disabled={dirty} title={dirty ? "Save first" : undefined}>

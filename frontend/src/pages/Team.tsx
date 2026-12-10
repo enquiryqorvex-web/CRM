@@ -218,7 +218,7 @@ function Members() {
       </div>
       <div className="mb-4 flex flex-wrap gap-2">
         {chips.filter(([k, , n]) => k === "all" || n > 0 || k !== "none").map(([k, label, n]) => (
-          <button key={k} onClick={() => setDep(k)} className={cn("inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold ring-1", dep === k ? "bg-stone-900 text-white ring-stone-900" : "bg-white text-stone-600 ring-stone-200 hover:ring-stone-300")}>
+          <button key={k} onClick={() => setDep(k)} className={cn("inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold ring-1", dep === k ? "bg-qorvex text-white ring-stone-900" : "bg-white text-stone-600 ring-stone-200 hover:ring-stone-300")}>
             {label}
             <span className={cn("rounded-full px-1.5 tabular-nums", dep === k ? "bg-white/20" : "bg-stone-100 text-stone-500")}>{n}</span>
           </button>
@@ -364,15 +364,22 @@ function SettingsForm({ initial }: { initial: HRSettings }) {
               const on = s.weekly_off.includes(i);
               return (
                 <button type="button" key={w} onClick={() => setS({ ...s, weekly_off: on ? s.weekly_off.filter((x) => x !== i) : [...s.weekly_off, i].sort() })}
-                  className={cn("w-12 rounded-lg border py-1.5 text-xs font-semibold", on ? "border-stone-900 bg-stone-900 text-white" : "border-stone-200 text-stone-600 hover:border-stone-300")}>{w}</button>
+                  className={cn("w-12 rounded-lg border py-1.5 text-xs font-semibold", on ? "border-transparent bg-qorvex text-white" : "border-stone-200 text-stone-600 hover:border-stone-300")}>{w}</button>
               );
             })}
           </div>
           <p className="mt-4 text-xs text-stone-500">Holidays are managed in <Link to="/attendance" className="font-semibold text-brand-700 hover:underline">Attendance → Holidays</Link>.</p>
         </Section>
 
-        <Section title="Check-in window" hint="When people can check in. A late check-in needs an approved permission.">
-          <Toggle checked={s.checkin_window} onChange={(v) => setS({ ...s, checkin_window: v })} label="Restrict check-in to a window" />
+        <Section title="Check-in window" hint="When people can check in, and what happens when someone is late.">
+          <Toggle
+            checked={s.late_checkin_approval}
+            onChange={(v) => setS({ ...s, late_checkin_approval: v })}
+            label="Late check-in needs approval"
+            hint={`After ${s.work_start} + ${s.grace_min} min, people must give a reason. Their check-in counts only once their TL (reports-to, else department head) or an admin approves. Rejected = absent.`}
+          />
+          <div className="my-4 border-t border-stone-100" />
+          <Toggle checked={s.checkin_window} onChange={(v) => setS({ ...s, checkin_window: v })} label="Restrict check-in to a window" hint={s.late_checkin_approval ? "With approval on, people can still check in after the window closes, with a reason." : "A check-in after the window needs an approved permission."} />
           <div className={cn("mt-4 grid grid-cols-3 gap-4", !s.checkin_window && "opacity-50")}>
             <Num id="w-open" label="Opens before start (min)" value={s.checkin_open_before_min} max={720} onChange={(v) => setS({ ...s, checkin_open_before_min: v })} disabled={!s.checkin_window} />
             <Num id="w-close" label="Closes after start (min)" value={s.checkin_close_after_min} max={720} onChange={(v) => setS({ ...s, checkin_close_after_min: v })} disabled={!s.checkin_window} />

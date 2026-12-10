@@ -92,6 +92,7 @@ class HRSettings(BaseModel):
     checkin_close_after_min: int = Field(80, ge=0, le=720)
     offday_close_after_min: int = Field(150, ge=0, le=720)
     max_break_min: int = Field(60, ge=0, le=480)
+    late_checkin_approval: bool = True
     auto_checkout: bool = True
     auto_checkout_buffer_min: int = Field(30, ge=0, le=480)
     hard_checkout: str = Field("23:30", pattern=HHMM)
@@ -784,8 +785,11 @@ def hr_summary(db: DB, user: CurrentUser):
             or_(and_(LeaveRequest.start_date <= today, LeaveRequest.end_date >= today), and_(LeaveRequest.start_date > today, LeaveRequest.start_date <= today + timedelta(days=14))),
         ).order_by(LeaveRequest.start_date)
     ).all()
+    from app.hr_db import pending_late_for
+
     return {
         "pending_approvals": pending,
+        "pending_late_checkins": len(pending_late_for(db, user)),
         "on_leave_today": [{"user_id": uid, "name": names.get(uid), "leave_type": r.leave_type, "half_day": r.half_day, "end_date": r.end_date} for uid, r in away.items()],
         "upcoming_leave": [_leave_out(r, names, user) for r in upcoming],
     }

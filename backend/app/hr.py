@@ -36,6 +36,8 @@ DEFAULTS: dict = {
     "checkin_close_after_min": 80,
     "offday_close_after_min": 150,  # Sundays/holidays get a longer window
     "max_break_min": 60,
+    # Late check-in (after work_start + grace) needs a reason and the TL's / an admin's approval before it counts.
+    "late_checkin_approval": True,
     # Forgotten check-outs: closed at the last heartbeat once work_end + buffer passes, and always by hard_checkout.
     "auto_checkout": True,
     "auto_checkout_buffer_min": 30,

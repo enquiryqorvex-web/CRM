@@ -125,4 +125,17 @@ with TestClient(app) as c:
     r = c.post(f"/api/leads/{lead['id']}/calls", headers=P, data={"transcript": body["transcript"], "consent": "false"})
     ok(r.status_code == 201 and r.json()["source"] == "transcript", "live transcript saved for full analysis")
 
+# ---- repeated words between clips are dropped
+from app.api.live import drop_repeat  # noqa: E402
+
+ctx = "[00:00] Customer: Hello? Yes, who is this?\n[00:08] Customer: Oh yes, I had enquired on your website last week. I am looking"
+ok(drop_repeat("Customer: Oh yes, I had enquired on your website last week. I am looking for a 2 BHK.", ctx) == "Customer: For a 2 BHK.",
+   "clip that rewrites the previous sentence keeps only the new words")
+ok(drop_repeat("Customer: Hello? Yes, who is this?", ctx) == "", "clip that only repeats earlier words -> empty")
+ok(drop_repeat("Customer: My budget is 75 lakhs.", ctx) == "Customer: My budget is 75 lakhs.", "new speech unchanged")
+ok(drop_repeat("Rep: Sure.", "") == "Rep: Sure.", "start of call unchanged")
+dump = "Customer: Hello? Yes, who is this? Customer: Oh yes, I had enquired on your website last week. I am looking"
+ok(drop_repeat(dump, ctx) == "", "silent clip answered with the whole context -> empty")
+ok(drop_repeat("Customer: I am looking. Can I get a loan?", ctx) == "Customer: Can I get a loan?", "repeat then new words -> new words only")
+
 print("ALL LIVE CALL TESTS PASSED")

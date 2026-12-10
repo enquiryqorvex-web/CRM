@@ -16,6 +16,7 @@ import {
   Play,
   RotateCcw,
   ShieldCheck,
+  Smartphone,
   Sparkles,
   Swords,
   Trash2,
@@ -151,17 +152,19 @@ function UploadBox({ lead, disabled }: { lead: Lead; disabled: boolean }) {
 
 const STEPS = [
   { key: "queued", label: "Queued" },
-  { key: "transcribing", label: "Transcribing (Whisper)" },
+  { key: "transcribing", label: "Transcribing" },
   { key: "analyzing", label: "Analysing (AI)" },
 ] as const;
 
 function Processing({ call }: { call: CallAnalysis }) {
+  const ai = useAIStatus();
+  const cloudStt = ai.data?.stt.provider === "gemini";
   const steps = call.source === "transcript" ? STEPS.filter((s) => s.key !== "transcribing") : STEPS;
   const idx = steps.findIndex((s) => s.key === call.status);
   return (
     <div className="rounded-2xl border border-brand-100 bg-brand-50/40 p-5">
       <div className="flex items-center gap-2 text-sm font-semibold text-brand-800">
-        <Loader2 className="size-4 animate-spin" /> Working on {call.original_filename ?? "the transcript"}…
+        <Loader2 className="size-4 animate-spin" /> Working on {call.origin === "phone" ? "the phone call" : (call.original_filename ?? "the transcript")}…
       </div>
       <ol className="mt-4 flex flex-wrap gap-2">
         {steps.map((s, i) => (
@@ -178,9 +181,11 @@ function Processing({ call }: { call: CallAnalysis }) {
         ))}
       </ol>
       <p className="mt-3 text-xs text-stone-500">
-        {call.status === "transcribing"
-          ? "Local Whisper is converting speech to text. A 5-minute call takes about 1-3 minutes on a laptop CPU, faster on a GPU."
-          : "You can keep working. This updates automatically."}
+        {call.status !== "transcribing"
+          ? "You can keep working. This updates automatically."
+          : cloudStt
+            ? "Converting speech to text. A 5-minute call usually takes under a minute."
+            : "Local Whisper is converting speech to text. A 5-minute call takes about 1-3 minutes on a laptop CPU, faster on a GPU."}
       </p>
     </div>
   );
@@ -365,9 +370,11 @@ function Suggestions({ call, ins, lead }: { call: CallAnalysis; ins: CallInsight
   return (
     <div className="rounded-2xl border-2 border-brand-200 bg-white p-5">
       <p className="flex items-center gap-2 text-sm font-bold text-stone-900">
-        <Sparkles className="size-4 text-brand-600" /> Suggested CRM updates
+        <Sparkles className="size-4 text-brand-600" /> AI captured from the call
       </p>
-      <p className="mt-0.5 text-xs text-stone-500">Check each value, fix it if needed, untick anything wrong. Nothing changes until you click Apply.</p>
+      <p className="mt-0.5 text-xs text-stone-500">
+        Check each value, fix it if needed, untick anything wrong. Nothing is saved to the lead until you click Approve.
+      </p>
 
       {fieldRows.length > 0 && (
         <>
@@ -498,7 +505,7 @@ function InsightsView({ call, lead }: { call: CallAnalysis; lead: Lead }) {
 
       <p className="text-[15px] leading-relaxed text-stone-800">{ins.summary}</p>
 
-      <div className="rounded-xl bg-ink-950 px-4 py-3 text-sm text-white">
+      <div className="rounded-xl bg-qorvex-deep px-4 py-3 text-sm text-white">
         <span className="font-bold text-brand-400">Next action: </span>
         {ins.next_action}
       </div>
@@ -643,9 +650,18 @@ function CallItem({ call, lead, defaultOpen }: { call: CallAnalysis; lead: Lead;
             {call.source === "audio" ? <FileAudio className="size-4" /> : <ClipboardPaste className="size-4" />}
           </span>
           <div className="min-w-0">
-            <p className="truncate text-sm font-semibold text-stone-800">{call.original_filename ?? "Pasted transcript"}</p>
+            {call.origin === "phone" ? (
+              <p className="flex flex-wrap items-center gap-1.5 text-sm font-semibold text-stone-800">
+                {call.direction === "incoming" ? "Incoming" : "Outgoing"} call · {dateTime(call.call_at)}
+                <span className="inline-flex items-center gap-1 rounded bg-stone-100 px-1.5 py-px text-[10px] font-bold text-stone-600">
+                  <Smartphone className="size-3" /> PHONE
+                </span>
+              </p>
+            ) : (
+              <p className="truncate text-sm font-semibold text-stone-800">{call.original_filename ?? "Pasted transcript"}</p>
+            )}
             <p className="text-xs text-stone-500">
-              {relTime(call.created_at)}
+              {call.origin === "phone" ? (call.duration_sec ? duration(call.duration_sec) : "") : relTime(call.created_at)}
               {call.user_name && ` · ${call.user_name}`}
               {call.insights && ` · score ${call.insights.scorecard.score}`}
             </p>
@@ -721,7 +737,9 @@ export function CallIntelligence({ lead, bare = false }: { lead: Lead; bare?: bo
           <AudioLines className="size-4 text-brand-600" />
           <div>
             <h3 className="text-sm font-bold text-stone-900">Call review</h3>
-            <p className="text-xs text-stone-500">Upload a call recording. The details are pulled out for you to check and save.</p>
+            <p className="text-xs text-stone-500">
+              Recorded calls appear here by themselves, or upload a recording. The details are pulled out for you to check and save.
+            </p>
           </div>
         </div>
       )}

@@ -31,7 +31,7 @@
   --color-accent-400: #3fd9aa;
   --color-accent-500: #00b484;
 
-  --shadow-card: 0 1px 2px rgb(16 24 40 / 0.04), 0 1px 3px rgb(16 24 40 / 0.06);
+  --shadow-card: 0 1px 2px rgb(16 24 40 / 0.04), 0 4px 14px -6px rgb(3 45 35 / 0.10);
   --shadow-pop: 0 12px 32px -8px rgb(16 24 40 / 0.18), 0 4px 8px -4px rgb(16 24 40 / 0.08);
 
   --animate-fade-in: fade-in 0.18s ease-out;
@@ -42,6 +42,25 @@
   }
   @keyframes slide-in {
     from { opacity: 0; transform: translateX(24px); }
+    to { opacity: 1; transform: none; }
+  }
+
+  /* Navigation: icons give a little wiggle, menus flip open, their rows slide in one by one. */
+  --animate-wiggle: wiggle 0.55s ease-in-out;
+  --animate-menu-pop: menu-pop 0.28s cubic-bezier(0.2, 0.9, 0.25, 1.15) both;
+  --animate-item-in: item-in 0.32s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  @keyframes wiggle {
+    0%, 100% { transform: rotate(0); }
+    25% { transform: rotate(-12deg) scale(1.08); }
+    55% { transform: rotate(9deg) scale(1.08); }
+    80% { transform: rotate(-4deg); }
+  }
+  @keyframes menu-pop {
+    from { opacity: 0; transform: perspective(900px) rotateX(-18deg) translateY(-8px) scale(0.96); }
+    to { opacity: 1; transform: perspective(900px) rotateX(0) translateY(0) scale(1); }
+  }
+  @keyframes item-in {
+    from { opacity: 0; transform: translateY(8px) scale(0.98); }
     to { opacity: 1; transform: none; }
   }
 
@@ -59,7 +78,20 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .animate-rise-3d, .animate-swing-3d { animation: none !important; }
+  .animate-rise-3d, .animate-swing-3d, .animate-wiggle, .animate-menu-pop, .animate-item-in { animation: none !important; }
+  .key3d, .tile3d { transition: none !important; transform: none !important; }
+}
+
+/* A key you can press: lifts on hover, sinks when clicked. */
+@utility key3d {
+  transition: transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1.3), box-shadow 0.18s ease, background-color 0.18s ease, color 0.18s ease;
+  &:hover { transform: translateY(-2px); }
+  &:active { transform: translateY(1px) scale(0.98); }
+}
+/* A glossy icon tile with depth: light from the top, a soft shadow under it. */
+@utility tile3d {
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.35), inset 0 -2px 0 rgb(0 0 0 / 0.18), 0 6px 14px -6px var(--tw-shadow-color, rgb(0 0 0 / 0.45));
+  transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1.4);
 }
 
 /* ---------- Opening intro (IntroSplash) ---------- */
@@ -108,11 +140,13 @@
 }
 
 @utility card {
-  @apply rounded-2xl border border-stone-200/80 bg-white shadow-card;
+  @apply rounded-2xl border border-stone-200/70 bg-white shadow-card;
+  /* a hair of light along the top edge gives every card a little depth */
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.9), var(--shadow-card);
 }
 @utility input {
-  @apply w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2.5 text-sm text-stone-800 placeholder:text-stone-400
-    transition focus:border-brand-400 focus:ring-4 focus:ring-brand-100 focus:outline-none;
+  @apply w-full rounded-xl border border-stone-200 bg-stone-50/60 px-3.5 py-2.5 text-sm text-stone-800 placeholder:text-stone-400
+    transition hover:border-stone-300 focus:border-brand-400 focus:bg-white focus:ring-4 focus:ring-brand-100 focus:outline-none;
 }
 @utility label {
   @apply mb-1.5 block text-xs font-semibold text-stone-600;
@@ -120,10 +154,31 @@
 @utility btn {
   @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition
     disabled:cursor-not-allowed disabled:opacity-50 active:scale-[0.98];
+  &:hover:not(:disabled) { transform: translateY(-1px); }
+  &:active:not(:disabled) { transform: translateY(1px) scale(0.98); }
 }
-/* Primary actions wear the logo's ink; jade is reserved for focus, selection and progress. */
+/* The logo's two colours blended: warm ink that deepens into jade. Softer than pure black. */
+@utility bg-qorvex {
+  background-color: #141a1a;
+  background-image:
+    radial-gradient(55% 190% at 100% 0%, rgb(0 180 132 / 0.34), transparent 62%),
+    radial-gradient(35% 170% at 0% 100%, rgb(36 193 148 / 0.14), transparent 65%),
+    linear-gradient(100deg, #181e1f 0%, #13261f 52%, #0c392d 100%);
+}
+/* Same blend for panels and cards (menus, drawers, dark banners). */
+@utility bg-qorvex-deep {
+  background-color: #151b1b;
+  background-image:
+    radial-gradient(80% 70% at 100% 0%, rgb(0 180 132 / 0.22), transparent 70%),
+    linear-gradient(160deg, #1a2020 0%, #13241f 55%, #0d3229 100%);
+}
+/* Primary actions wear the blend too; plain jade stays for focus, selection and progress. */
 @utility btn-primary {
-  @apply btn bg-ink-950 text-white shadow-sm shadow-ink-950/20 hover:bg-ink-700;
+  @apply btn text-white shadow-sm shadow-brand-950/25;
+  background-image: linear-gradient(135deg, #1f2827 0%, #133a30 55%, #0a5643 100%);
+  &:hover:not(:disabled) {
+    filter: brightness(1.18);
+  }
 }
 @utility btn-jade {
   @apply btn bg-brand-500 text-white shadow-sm shadow-brand-600/25 hover:bg-brand-600;
@@ -131,12 +186,63 @@
 @utility btn-ghost {
   @apply btn text-stone-600 hover:bg-stone-100;
 }
+/* A white keycap: a firm bottom edge so it reads as something to press. */
 @utility btn-outline {
-  @apply btn border border-stone-200 bg-white text-stone-700 hover:border-stone-300 hover:bg-stone-50;
+  @apply btn border border-stone-200 bg-white text-stone-700 hover:border-brand-200 hover:bg-brand-50/40 hover:text-brand-800;
+  box-shadow: 0 2px 0 rgb(231 229 228), 0 1px 2px rgb(16 24 40 / 0.05);
 }
 @utility chip {
   @apply inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition;
 }
+
+/* Number tiles (Calls today, Open, Resolved…): one look everywhere. A jade line along the top,
+   a soft glow in the corner when you point at it. */
+@utility stat-tile {
+  @apply relative overflow-hidden rounded-2xl border border-stone-200/70 bg-white p-4 text-left shadow-card;
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: 3px;
+    background: linear-gradient(90deg, #00b484, #24c194 35%, rgb(36 193 148 / 0) 85%);
+  }
+  &::after {
+    content: "";
+    position: absolute;
+    right: -40px;
+    bottom: -40px;
+    width: 120px;
+    height: 120px;
+    border-radius: 9999px;
+    background: radial-gradient(circle, rgb(0 180 132 / 0.10), transparent 70%);
+    opacity: 0.6;
+    transition: opacity 0.2s ease, transform 0.3s ease;
+    pointer-events: none;
+  }
+  &:hover::after { opacity: 1; transform: scale(1.25); }
+  & > * { position: relative; }
+}
+@utility stat-label {
+  @apply text-[11px] font-bold uppercase tracking-wider text-stone-500;
+}
+@utility stat-value {
+  @apply mt-2 text-2xl leading-none font-extrabold tracking-tight text-stone-900 tabular-nums;
+}
+@utility stat-hint {
+  @apply mt-1.5 text-xs text-stone-500;
+}
+
+/* The page itself: warm paper with a faint jade glow from the top, so it doesn't feel flat. */
+@utility bg-page {
+  background-color: var(--color-paper);
+  background-image:
+    radial-gradient(60% 320px at 85% 0%, rgb(0 180 132 / 0.07), transparent 70%),
+    radial-gradient(40% 260px at 0% 0%, rgb(36 193 148 / 0.05), transparent 70%);
+}
+
+/* Table rows light up softly under the pointer, everywhere. */
+main tbody tr { transition: background-color 0.15s ease; }
+main tbody tr:hover { background-color: rgb(234 250 244 / 0.55); }
 
 /* thin, unobtrusive scrollbars */
 * { scrollbar-width: thin; scrollbar-color: #d6d3d1 transparent; }

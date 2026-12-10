@@ -128,7 +128,7 @@ export function CopilotBox({ leadId, compact = false }: { leadId?: number | null
             maxLength={1000}
           />
           <button
-            className="absolute right-1.5 top-1/2 grid size-8 -translate-y-1/2 place-items-center rounded-lg bg-ink-950 text-white transition hover:bg-ink-700 disabled:opacity-40"
+            className="absolute right-1.5 top-1/2 grid size-8 -translate-y-1/2 place-items-center rounded-lg bg-qorvex text-white transition hover:brightness-125 disabled:opacity-40"
             disabled={!ready || ask.isPending || text.trim().length < 2}
             aria-label="Ask Copilot"
           >
@@ -150,7 +150,7 @@ export function CopilotBox({ leadId, compact = false }: { leadId?: number | null
                 setPlayIdx(playIdx === i ? null : i);
                 setAnswer(null);
               }}
-              className={cn("chip py-1", playIdx === i ? "border-ink-950 bg-ink-950 text-white" : "border-stone-200 bg-white text-stone-600 hover:border-stone-300")}
+              className={cn("chip py-1", playIdx === i ? "border-transparent bg-qorvex text-white" : "border-stone-200 bg-white text-stone-600 hover:border-stone-300")}
             >
               {p.objection}
             </button>

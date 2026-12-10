@@ -121,7 +121,7 @@ function Playground({ config }: { config: WaAssistantCfg }) {
 
   return (
     <div className="card flex h-[640px] max-h-[80vh] flex-col overflow-hidden">
-      <div className="flex items-center gap-3 bg-ink-950 px-4 py-3 text-white">
+      <div className="flex items-center gap-3 bg-qorvex px-4 py-3 text-white">
         <span className="grid size-9 place-items-center rounded-full bg-brand-500/20 text-brand-300">
           <Bot className="size-5" />
         </span>
@@ -224,9 +224,8 @@ export default function WaAssistantPage() {
 
   return (
     <div className="animate-fade-in">
-      <WaModeBanner />
       <PageHeader
-        title="AI Assistant"
+        title="Auto-Reply AI"
         subtitle="Answers WhatsApp enquiries 24x7, collects lead details and hands over to your team."
         actions={
           isManager && (
@@ -236,6 +235,7 @@ export default function WaAssistantPage() {
           )
         }
       />
+      <WaModeBanner />
       {ro && <p className="mb-4 rounded-xl bg-stone-100 px-4 py-2.5 text-sm text-stone-600">Only admins and managers can change these settings. You can still try the playground.</p>}
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_400px]">

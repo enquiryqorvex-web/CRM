@@ -246,6 +246,10 @@ export interface CallAnalysis {
   stt_model: string | null;
   llm_model: string | null;
   has_audio: boolean;
+  /** "phone" = synced by the Qorvex phone app after a SIM call. */
+  origin: "upload" | "phone";
+  call_at: string | null;
+  direction: "outgoing" | "incoming" | null;
   created_at: string;
   applied_at: string | null;
 }

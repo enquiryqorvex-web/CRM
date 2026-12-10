@@ -81,7 +81,7 @@ function Recipients({ camp, onClose }: { camp: WaCampaign; onClose: () => void }
           <button
             key={t.key}
             onClick={() => setTab(t.key)}
-            className={cn("chip shrink-0", tab === t.key ? "border-ink-950 bg-ink-950 text-white" : "border-stone-200 bg-white text-stone-600 hover:border-stone-300")}
+            className={cn("chip shrink-0", tab === t.key ? "border-transparent bg-qorvex text-white" : "border-stone-200 bg-white text-stone-600 hover:border-stone-300")}
           >
             {t.label}
           </button>
@@ -765,9 +765,8 @@ export default function WaCampaignsPage() {
 
   return (
     <div className="animate-fade-in">
-      <WaModeBanner />
       <PageHeader
-        title="Bulk campaigns"
+        title="Broadcasts"
         subtitle="Send an approved template to numbers from Excel, typed numbers or your CRM leads, and track delivery, reads and replies."
         actions={
           <button className="btn-primary" onClick={() => setCreating(true)}>
@@ -775,6 +774,7 @@ export default function WaCampaignsPage() {
           </button>
         }
       />
+      <WaModeBanner />
 
       {list.length > 0 && (
         <div className="mb-4 grid grid-cols-3 gap-3">
@@ -783,9 +783,9 @@ export default function WaCampaignsPage() {
             { label: "Read", v: totals.read, p: pct(totals.read, totals.sent) },
             { label: "Replied", v: totals.replied, p: pct(totals.replied, totals.sent) },
           ].map((s) => (
-            <div key={s.label} className="card min-w-0 p-4">
-              <p className="truncate text-xs font-semibold text-stone-500">{s.label}</p>
-              <p className="text-xl font-bold tabular-nums text-stone-900 sm:text-2xl">
+            <div key={s.label} className="stat-tile min-w-0">
+              <p className="stat-label truncate">{s.label}</p>
+              <p className="stat-value relative">
                 {s.v.toLocaleString("en-IN")}
                 {s.p !== undefined && <span className="ml-1 text-xs font-semibold text-stone-400">{s.p}%</span>}
               </p>

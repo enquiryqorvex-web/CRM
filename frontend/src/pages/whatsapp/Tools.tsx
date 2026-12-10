@@ -338,8 +338,8 @@ export default function WaToolsPage() {
 
   return (
     <div className="animate-fade-in">
+      <PageHeader title="Contact Tools" subtitle="Turn WhatsApp chats and number lists into clean CRM leads, and export your WhatsApp data." />
       <WaModeBanner />
-      <PageHeader title="Data tools" subtitle="Turn WhatsApp chats and number lists into clean CRM leads, and export your WhatsApp data." />
       <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
         <ChatExportCard />
 

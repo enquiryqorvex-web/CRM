@@ -1,9 +1,12 @@
+import { useState } from "react";
 import { useNavigate } from "react-router";
 import { ExternalLink, Mail, MessageCircle, Phone } from "lucide-react";
 import { toast } from "sonner";
 import { errorMessage, type Lead } from "@/lib/api";
 import { cn } from "@/lib/format";
 import { useWaStart } from "@/lib/whatsapp";
+import { useEmailStatus } from "@/lib/email";
+import { ComposeEmail } from "@/components/email";
 
 export function whatsappLink(lead: Lead, from?: string) {
   const digits = (lead.phone ?? "").replace(/\D/g, "");
@@ -12,9 +15,24 @@ export function whatsappLink(lead: Lead, from?: string) {
   return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`;
 }
 
-export function LeadContactBar({ lead, from, size = "md", className }: { lead: Lead; from?: string; size?: "md" | "lg"; className?: string }) {
+export function LeadContactBar({
+  lead,
+  from,
+  size = "md",
+  className,
+  hideCall = false,
+}: {
+  lead: Lead;
+  from?: string;
+  size?: "md" | "lg";
+  className?: string;
+  /** The CRM dialer replaces the phone's own dialer (calls are recorded and coached). */
+  hideCall?: boolean;
+}) {
   const big = size === "lg";
   const start = useWaStart();
+  const mail = useEmailStatus();
+  const [composing, setComposing] = useState(false);
   const navigate = useNavigate();
   // Opens the lead's chat in the CRM WhatsApp inbox (business number, AI assistant, templates).
   const openChat = async () => {
@@ -27,7 +45,7 @@ export function LeadContactBar({ lead, from, size = "md", className }: { lead: L
   };
   return (
     <div className={className ?? "flex flex-wrap gap-2"}>
-      {lead.phone && (
+      {lead.phone && !hideCall && (
         <a href={`tel:${lead.phone}`} className={big ? "btn-primary px-5 py-3 text-base" : "btn-primary"}>
           <Phone className="size-4" /> Call
         </a>
@@ -54,11 +72,18 @@ export function LeadContactBar({ lead, from, size = "md", className }: { lead: L
           </a>
         </span>
       )}
-      {lead.email && (
+      {lead.email && mail.data?.configured ? (
+        <>
+          <button onClick={() => setComposing(true)} className={big ? "btn-outline px-5 py-3 text-base" : "btn-outline"} title="Send from the company mailbox, logged on the timeline">
+            <Mail className="size-4 text-sky-600" /> <span className="max-sm:sr-only">Email</span>
+          </button>
+          {composing && <ComposeEmail lead={lead} open onClose={() => setComposing(false)} />}
+        </>
+      ) : lead.email ? (
         <a href={`mailto:${lead.email}`} className={big ? "btn-outline px-5 py-3 text-base" : "btn-outline"}>
           <Mail className="size-4 text-sky-600" /> <span className="max-sm:sr-only">Email</span>
         </a>
-      )}
+      ) : null}
     </div>
   );
 }

@@ -12,8 +12,8 @@ import { useUploadCall } from "@/lib/queries";
 const CLIP_MS = 8000; // shorter = faster transcript, but more AI calls (~7.5/min at 8 s)
 const COACH_GAP_MS = 12000; // keeps Gemini free-tier usage low (~5 calls/min max)
 
-type Lang = "tanglish" | "tamil" | "english" | "hindi";
-const LANGS: { k: Lang; label: string; whisper: string }[] = [
+export type Lang = "tanglish" | "tamil" | "english" | "hindi";
+export const LANGS: { k: Lang; label: string; whisper: string }[] = [
   { k: "tanglish", label: "Tanglish", whisper: "" },
   { k: "tamil", label: "Tamil", whisper: "ta" },
   { k: "english", label: "English", whisper: "en" },
@@ -70,9 +70,19 @@ function pickMime(): string | undefined {
   return ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus"].find((m) => MediaRecorder.isTypeSupported(m));
 }
 
-export function LiveCallCoach({ lead, compact = false, bare = false }: { lead: Lead; compact?: boolean; bare?: boolean }) {
+/** Dialer mode: listen to a CRM call's audio (both sides, no speaker needed) instead of the laptop mic. */
+export interface CoachCall {
+  /** Rep + customer mixed; null until the customer answers. */
+  stream: MediaStream | null;
+  /** True while the call is connected. */
+  active: boolean;
+  language: Lang;
+}
+
+export function LiveCallCoach({ lead, compact = false, bare = false, call }: { lead: Lead; compact?: boolean; bare?: boolean; call?: CoachCall }) {
   const [phase, setPhase] = useState<"idle" | "live" | "ended">("idle");
-  const [lang, setLang] = useState<Lang>("tanglish");
+  const [pickedLang, setLang] = useState<Lang>("tanglish");
+  const lang = call?.language ?? pickedLang;
   const [consent, setConsent] = useState(false);
   const [lines, setLines] = useState<Line[]>([]);
   const [coach, setCoach] = useState<Coach | null>(null);
@@ -85,6 +95,7 @@ export function LiveCallCoach({ lead, compact = false, bare = false }: { lead: L
 
   // Mutable call state lives in refs so the recorder loop never reads stale React state.
   const stream = useRef<MediaStream | null>(null);
+  const ownsStream = useRef(true); // false in dialer mode: the dialer owns the call audio and stops it
   const recorder = useRef<MediaRecorder | null>(null);
   const running = useRef(false);
   const startedAt = useRef(0);
@@ -98,6 +109,15 @@ export function LiveCallCoach({ lead, compact = false, bare = false }: { lead: L
 
   useEffect(() => () => stopAll(), []); // stop the mic if the rep navigates away mid-call
 
+  // Dialer mode: start when the customer answers, stop when the call ends.
+  const callStream = call?.stream ?? null;
+  const callActive = call?.active ?? false;
+  useEffect(() => {
+    if (!call) return;
+    if (callActive && callStream && !running.current) begin(callStream, false);
+    else if (!callActive && running.current) end();
+  }, [callActive, callStream]);
+
   useEffect(() => {
     if (phase !== "live") return;
     const t = setInterval(() => setElapsed((Date.now() - startedAt.current) / 1000), 1000);
@@ -108,11 +128,15 @@ export function LiveCallCoach({ lead, compact = false, bare = false }: { lead: L
     transcriptBox.current?.scrollTo({ top: transcriptBox.current.scrollHeight, behavior: "smooth" });
   }, [lines]);
 
+  function releaseStream() {
+    if (ownsStream.current) stream.current?.getTracks().forEach((t) => t.stop());
+    stream.current = null;
+  }
+
   function stopAll() {
     running.current = false;
     if (recorder.current?.state === "recording") recorder.current.stop();
-    stream.current?.getTracks().forEach((t) => t.stop());
-    stream.current = null;
+    releaseStream();
   }
 
   async function runCoach(force = false) {
@@ -163,10 +187,7 @@ export function LiveCallCoach({ lead, compact = false, bare = false }: { lead: L
     rec.ondataavailable = (e) => e.data.size && parts.push(e.data);
     rec.onstop = () => {
       if (running.current) recordClip(); // start the next clip immediately so no speech is missed
-      else {
-        stream.current?.getTracks().forEach((t) => t.stop());
-        stream.current = null;
-      }
+      else releaseStream();
       const blob = new Blob(parts, { type: rec.mimeType || "audio/webm" });
       setPending((p) => p + 1);
       // Upload in order, one at a time, so the transcript stays in sequence.
@@ -182,15 +203,22 @@ export function LiveCallCoach({ lead, compact = false, bare = false }: { lead: L
       toast.error("This browser can't use the microphone here. Use Chrome/Edge on http://localhost or an https:// address.");
       return;
     }
+    let mic: MediaStream;
     try {
       // Echo cancellation off: we WANT the phone speaker's audio (the customer) in the recording.
-      stream.current = await navigator.mediaDevices.getUserMedia({
+      mic = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: true },
       });
     } catch {
       toast.error("Microphone permission was blocked. Allow the mic for this site and try again.");
       return;
     }
+    begin(mic, true);
+  }
+
+  function begin(source: MediaStream, owns: boolean) {
+    stream.current = source;
+    ownsStream.current = owns;
     transcript.current = "";
     lastCoachAt.current = Date.now();
     setLines([]);
@@ -235,6 +263,14 @@ export function LiveCallCoach({ lead, compact = false, bare = false }: { lead: L
   }
 
   /* ---------------------------------------------------------------- idle */
+  if (phase === "idle" && call) {
+    return (
+      <div className="rounded-xl border border-dashed border-stone-200 p-4 text-xs text-stone-500">
+        <Radio className="mr-1.5 inline size-3.5 text-rose-500" />
+        The live coach starts listening when the customer answers.
+      </div>
+    );
+  }
   if (phase === "idle") {
     return (
       <div className={cn(!bare && "card p-5", !bare && compact && "p-4")}>
@@ -300,7 +336,7 @@ export function LiveCallCoach({ lead, compact = false, bare = false }: { lead: L
             </span>
           )}
         </div>
-        {phase === "live" ? (
+        {call ? null : phase === "live" ? (
           <button className="btn-outline border-rose-200 py-1.5 text-xs text-rose-700 hover:bg-rose-50" onClick={end}>
             <Square className="size-3.5" /> End call
           </button>

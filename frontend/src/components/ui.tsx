@@ -1,8 +1,10 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { Link } from "react-router";
 import { Eye, EyeOff, Flame, Loader2, X } from "lucide-react";
 import type { Stage } from "@/lib/api";
 import { STAGE_MAP } from "@/lib/constants";
 import { cn, initials } from "@/lib/format";
+import { useCurrentNav } from "./SideNav";
 
 export function StagePill({ stage, className }: { stage: Stage; className?: string }) {
   const s = STAGE_MAP[stage];
@@ -52,20 +54,67 @@ export function PageLoader() {
 export function EmptyState({ icon, title, hint, action }: { icon: ReactNode; title: string; hint?: string; action?: ReactNode }) {
   return (
     <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
-      <div className="mb-4 grid size-14 place-items-center rounded-2xl bg-brand-50 text-brand-600">{icon}</div>
-      <p className="font-semibold text-stone-800">{title}</p>
+      <div className="relative mb-5">
+        <div className="absolute inset-0 scale-150 rounded-full bg-brand-200/40 blur-2xl" />
+        <div className="tile3d relative grid size-16 rotate-[-6deg] place-items-center rounded-2xl bg-linear-to-br from-brand-300 to-brand-600 text-white shadow-brand-600/50">{icon}</div>
+      </div>
+      <p className="text-base font-bold text-stone-800">{title}</p>
       {hint && <p className="mt-1 max-w-sm text-sm text-stone-500">{hint}</p>}
       {action && <div className="mt-5">{action}</div>}
     </div>
   );
 }
 
+/** A number tile. Same look on every page; clickable when onClick or to is given. */
+export function StatTile({
+  label, value, hint, tone, icon, onClick, active, to, className, children,
+}: {
+  label: ReactNode;
+  value: ReactNode;
+  hint?: ReactNode;
+  tone?: string; // colour class for the number, e.g. "text-rose-600"
+  icon?: ReactNode;
+  onClick?: () => void;
+  active?: boolean;
+  to?: string;
+  className?: string;
+  children?: ReactNode; // extra bits under the number, e.g. a progress bar
+}) {
+  const clickable = !!(onClick || to);
+  const body = (
+    <>
+      <div className="relative flex items-start justify-between gap-2">
+        <p className="stat-label">{label}</p>
+        {icon && <span className="-mt-1 grid size-8 shrink-0 place-items-center rounded-xl bg-brand-50 text-brand-700 ring-1 ring-brand-100 [&>svg]:size-4">{icon}</span>}
+      </div>
+      <p className={cn("stat-value relative whitespace-nowrap", tone)}>{value}</p>
+      {hint && <div className="stat-hint relative">{hint}</div>}
+      {children && <div className="relative">{children}</div>}
+    </>
+  );
+  const cls = cn("stat-tile block w-full", clickable && "key3d cursor-pointer hover:border-brand-200", active && "border-brand-300 ring-2 ring-brand-400/70", className);
+  if (to) return <Link to={to} className={cls}>{body}</Link>;
+  if (onClick) return <button type="button" onClick={onClick} className={cls} aria-pressed={active}>{body}</button>;
+  return <div className={cls}>{body}</div>;
+}
+
+/** Page title block. Shows the page's own icon in its category's colour, so every screen matches the menu. */
 export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: ReactNode; actions?: ReactNode }) {
+  const { group, item } = useCurrentNav();
+  const Icon = item?.icon;
   return (
-    <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-stone-900">{title}</h1>
-        {subtitle && <p className="mt-1 text-sm text-stone-500">{subtitle}</p>}
+    <div className="mb-7 flex flex-wrap items-center justify-between gap-4">
+      <div className="flex min-w-0 items-center gap-4">
+        {Icon && group && (
+          <span className={cn("tile3d grid size-12 shrink-0 place-items-center rounded-2xl", group.tone.face)}>
+            <Icon className="size-6" />
+          </span>
+        )}
+        <div className="min-w-0">
+          {group && <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-brand-700/80">{group.title}</p>}
+          <h1 className="text-2xl font-bold tracking-tight text-stone-900">{title}</h1>
+          {subtitle && <p className="mt-0.5 text-sm text-stone-500">{subtitle}</p>}
+        </div>
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </div>
@@ -95,8 +144,8 @@ export function Modal({
   return (
     <div className="fixed inset-0 z-50 grid place-items-center p-4">
       <div className="absolute inset-0 bg-stone-900/40 backdrop-blur-[2px] animate-fade-in" onClick={onClose} />
-      <div className={cn("relative w-full animate-fade-in rounded-2xl bg-white shadow-pop", width)} role="dialog" aria-label={title}>
-        <div className="flex items-center justify-between border-b border-stone-100 px-6 py-4">
+      <div className={cn("relative w-full animate-menu-pop overflow-hidden rounded-3xl bg-white shadow-[0_30px_70px_-20px_rgb(3_45_35/0.45)] ring-1 ring-stone-900/5", width)} role="dialog" aria-label={title}>
+        <div className="flex items-center justify-between border-b border-brand-100/70 bg-linear-to-r from-brand-50 via-white to-white px-6 py-4">
           <h2 className="text-base font-bold text-stone-900">{title}</h2>
           <button onClick={onClose} className="rounded-lg p-1.5 text-stone-400 hover:bg-stone-100 hover:text-stone-600" aria-label="Close">
             <X className="size-4" />

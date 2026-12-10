@@ -10,6 +10,13 @@ import Login from "@/pages/Login";
 import "./index.css";
 
 const Calls = lazy(() => import("@/pages/Calls"));
+const PhoneCalls = lazy(() => import("@/pages/PhoneCalls"));
+const Tickets = lazy(() => import("@/pages/Tickets"));
+const EmailPage = lazy(() => import("@/pages/Email"));
+const InvoicesPage = lazy(() => import("@/pages/Invoices"));
+const SlaPage = lazy(() => import("@/pages/Sla"));
+const IntegrationsPage = lazy(() => import("@/pages/Integrations"));
+const SignPage = lazy(() => import("@/pages/Sign"));
 const Copilot = lazy(() => import("@/pages/Copilot"));
 const DailyReport = lazy(() => import("@/pages/DailyReport"));
 const LostDeals = lazy(() => import("@/pages/LostDeals"));
@@ -80,6 +87,7 @@ createRoot(document.getElementById("root")!).render(
             <Route path="/signup" element={<Signup />} />
             <Route path="/owner/login" element={<OwnerLogin />} />
             <Route path="/owner" element={<OwnerPortal />} />
+            <Route path="/sign/:token" element={<SignPage />} />
             <Route
               element={
                 <RequireAuth>
@@ -94,6 +102,12 @@ createRoot(document.getElementById("root")!).render(
               <Route path="pipeline" element={<Pipeline />} />
               <Route path="followups" element={<Followups />} />
               <Route path="calls" element={<Calls />} />
+              <Route path="phone-calls" element={<PhoneCalls />} />
+              <Route path="tickets" element={<Tickets />} />
+              <Route path="email" element={<EmailPage />} />
+              <Route path="invoices" element={<InvoicesPage />} />
+              <Route path="sla" element={<SlaPage />} />
+              <Route path="integrations" element={<IntegrationsPage />} />
               <Route path="research" element={<Research />} />
               <Route path="copilot" element={<Copilot />} />
               <Route path="lost-deals" element={<LostDeals />} />

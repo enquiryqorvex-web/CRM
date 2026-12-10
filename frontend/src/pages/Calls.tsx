@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router";
 import { AlertTriangle, AudioLines, CheckCircle2, ClipboardPaste, FileAudio, Flame, Loader2 } from "lucide-react";
-import { EmptyState, PageHeader, PageLoader } from "@/components/ui";
+import { EmptyState, PageHeader, PageLoader, StatTile } from "@/components/ui";
 import { PROCESSING, type CallAnalysis } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { cn, duration, relTime } from "@/lib/format";
@@ -52,12 +52,16 @@ export default function CallsPage() {
   return (
     <div className="animate-fade-in">
       <PageHeader
-        title="Call Intelligence"
+        title="Call Insights"
         subtitle={`Every analysed call ${isManager ? "across the team" : "you uploaded or own"}. To analyse a new call, open the lead and upload the recording.`}
         actions={
           ai.data && (
             <span className={cn("rounded-xl px-3 py-2 text-xs font-semibold", ai.data.llm.configured ? "bg-brand-50 text-brand-700" : "bg-amber-50 text-amber-800")}>
-              {ai.data.llm.configured ? `AI ready · ${ai.data.llm.model} · Whisper ${ai.data.stt.model}` : "AI not configured: add GEMINI_API_KEY"}
+              {ai.data.llm.configured
+                ? `AI ready · ${ai.data.llm.model} · ${
+                    ai.data.stt.provider === "gemini" ? "Gemini speech-to-text" : ai.data.stt.provider === "none" ? "speech-to-text off" : `Whisper ${ai.data.stt.model}`
+                  }`
+                : "AI not configured: add GEMINI_API_KEY"}
             </span>
           )
         }
@@ -70,10 +74,7 @@ export default function CallsPage() {
           { label: "Applied to CRM", value: count("applied") },
           { label: "Average call score", value: avgScore ?? "—" },
         ].map((s) => (
-          <div key={s.label} className="card p-4">
-            <p className="text-xs font-semibold text-stone-500">{s.label}</p>
-            <p className="mt-2 text-2xl font-extrabold tabular-nums text-stone-900">{s.value}</p>
-          </div>
+          <StatTile key={s.label} label={s.label} value={s.value} />
         ))}
       </div>
 
@@ -82,7 +83,7 @@ export default function CallsPage() {
           <button
             key={f.key}
             onClick={() => setFilter(f.key)}
-            className={cn("chip", filter === f.key ? "border-ink-950 bg-ink-950 text-white" : "border-stone-200 bg-white text-stone-600 hover:border-stone-300")}
+            className={cn("chip", filter === f.key ? "border-transparent bg-qorvex text-white" : "border-stone-200 bg-white text-stone-600 hover:border-stone-300")}
           >
             {f.label}
             {f.key !== "all" && <span className="opacity-70">{count(f.key)}</span>}

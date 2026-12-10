@@ -124,3 +124,36 @@ def last_seen(user: User, a: Attendance) -> datetime:
     if hb and hb >= a.check_in_at:
         return hb
     return a.check_in_at + timedelta(0)
+
+
+# ---------------------------------------------------------------- late check-in approval
+def team_lead_of(db: Session, emp: User) -> User | None:
+    """The employee's TL: who they report to, else their department head. Must be an active colleague."""
+    from app.models import Department
+
+    dep = db.get(Department, emp.department_id) if emp.department_id else None
+    for uid in (emp.reports_to_id, dep.head_id if dep else None):
+        if uid and uid != emp.id:
+            tl = db.get(User, uid)
+            if tl and tl.org_id == emp.org_id and tl.is_active:
+                return tl
+    return None
+
+
+def can_decide_late(db: Session, viewer: User, emp: User) -> bool:
+    """Admins (super admin) and the employee's own TL. Nobody decides their own."""
+    from app.models import Role
+
+    if viewer.id == emp.id or viewer.org_id != emp.org_id:
+        return False
+    if viewer.role == Role.admin:
+        return True
+    tl = team_lead_of(db, emp)
+    return bool(tl and tl.id == viewer.id)
+
+
+def pending_late_for(db: Session, viewer: User) -> list[Attendance]:
+    rows = db.scalars(
+        select(Attendance).where(Attendance.org_id == viewer.org_id, Attendance.approval_status == "pending").order_by(Attendance.check_in_at)
+    ).all()
+    return [a for a in rows if can_decide_late(db, viewer, db.get(User, a.user_id))]

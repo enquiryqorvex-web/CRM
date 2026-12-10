@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import { Lightbulb, Loader2, RefreshCw, RotateCcw, Sparkles, Swords, Target, TrendingDown } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Avatar, EmptyState, PageHeader, PageLoader } from "@/components/ui";
+import { Avatar, EmptyState, PageHeader, PageLoader, StatTile } from "@/components/ui";
 import { errorMessage, type Bucket } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { cn, inr, relTime } from "@/lib/format";
@@ -64,7 +64,7 @@ export default function LostDealsPage() {
   return (
     <div className="space-y-6 animate-fade-in">
       <PageHeader
-        title="Lost Deal AI"
+        title="Lost Deals"
         subtitle={`Why deals slip away${isManager ? " across the team" : " from your pipeline"}, and what to change.`}
         actions={
           <div className="inline-flex rounded-xl bg-stone-100 p-1">
@@ -88,17 +88,13 @@ export default function LostDealsPage() {
           { label: "Loss rate", value: `${data.loss_rate}%`, sub: "Lost ÷ (lost + won)" },
           { label: "Average lost deal", value: inr(data.avg_lost_value), sub: isFetching ? "Updating…" : `Last ${days} days` },
         ].map((s) => (
-          <div key={s.label} className="card p-5">
-            <p className="text-xs font-semibold text-stone-500">{s.label}</p>
-            <p className="mt-2 text-[26px] font-extrabold leading-none tabular-nums text-stone-900">{s.value}</p>
-            <p className="mt-2 text-xs text-stone-500">{s.sub}</p>
-          </div>
+          <StatTile key={s.label} label={s.label} value={s.value} hint={s.sub} />
         ))}
       </div>
 
       {/* AI insights */}
       <div className="card overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-3 bg-ink-950 px-5 py-4 text-white">
+        <div className="flex flex-wrap items-center justify-between gap-3 bg-qorvex px-5 py-4 text-white">
           <div className="flex items-center gap-3">
             <span className="grid size-9 place-items-center rounded-xl bg-white/10">
               <TrendingDown className="size-5 text-brand-400" />

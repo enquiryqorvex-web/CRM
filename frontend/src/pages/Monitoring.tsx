@@ -441,7 +441,7 @@ export default function MonitoringPage() {
   if (!day.data) return <PageLoader />;
   return (
     <div className="animate-fade-in">
-      <PageHeader title="Monitoring" subtitle="Who's working right now, their shared screen and camera, and monitoring rules." />
+      <PageHeader title="Activity Monitor" subtitle="Who's working right now, their shared screen and camera, and monitoring rules." />
       <Tabs tabs={tabs} value={tab} onChange={setTab} />
       {tab === "live" && <LiveTab today={day.data.today} />}
       {tab === "policies" && <PolicyTab />}
