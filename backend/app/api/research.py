@@ -223,7 +223,7 @@ def create_brief(lead_id: int, body: BriefIn, db: DB, user: CurrentUser):
         except AIError as e:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, e.message) from e
     org = db.get(Organization, user.org_id)
-    brief, model = run_ai(BRIEF_SYSTEM, _brief_prompt(db, lead, org, page), LeadBrief)
+    brief, model = run_ai(BRIEF_SYSTEM, _brief_prompt(db, lead, org, page), LeadBrief, user=user, action="lead_brief", ref=f"lead:{lead.id}")
     brief.fit_score = max(0, min(100, brief.fit_score))
     if page is None:
         brief.company = None

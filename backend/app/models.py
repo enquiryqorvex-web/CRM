@@ -294,6 +294,38 @@ class WalletTxn(Base):
     owner: Mapped[PlatformOwner | None] = relationship()
 
 
+class PlatformSetting(Base):
+    """Platform-wide settings the owner edits in the owner portal (e.g. key "ai_billing": AI price list)."""
+
+    __tablename__ = "platform_settings"
+
+    key: Mapped[str] = mapped_column(String(60), primary_key=True)
+    value: Mapped[dict] = mapped_column(JSON, default=dict)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
+
+
+class AiUsage(Base):
+    """One AI action by a company (an auto-reply, a voice note, a minute of live coaching…): what it really cost
+    us in Gemini tokens, and what the company was charged from its wallet. See app/ai/billing.py."""
+
+    __tablename__ = "ai_usage"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    action: Mapped[str] = mapped_column(String(40), index=True)
+    units: Mapped[float] = mapped_column(Float, default=1)  # 1 per action; minutes for live coaching
+    charged: Mapped[float] = mapped_column(Float, default=0)  # INR taken from the wallet
+    cost: Mapped[float] = mapped_column(Float, default=0)  # INR we paid Gemini (tokens x model price)
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    calls: Mapped[int] = mapped_column(Integer, default=0)
+    model: Mapped[str | None] = mapped_column(String(80))
+    status: Mapped[str] = mapped_column(String(12), default="ok")  # ok | failed (cost without a charge)
+    ref: Mapped[str | None] = mapped_column(String(80))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
+
+
 # ---------------------------------------------------------------- HRMS
 class LeaveStatus(StrEnum):
     pending = "pending"

@@ -71,6 +71,12 @@ class Settings(BaseSettings):
     # local_whisper: stays on your server, but needs a GPU to keep up live (CPU is 3-20x slower than real time).
     live_stt_provider: Literal["gemini", "local_whisper"] = "gemini"
 
+    # ---------------- WhatsApp Voice Note Intelligence ----------------
+    # Customer voice notes are transcribed, summarised and turned into lead details + a suggested reply.
+    # gemini: fast and good with Tamil/Tanglish; the clip is sent to Google. Falls back to local Whisper
+    # when no Gemini key is set. local_whisper: stays on your server (slower on CPU).
+    voice_note_stt_provider: Literal["gemini", "local_whisper"] = "gemini"
+
     # ---------------- Live monitoring (LiveKit) ----------------
     # Camera + screen streams go through a LiveKit server (cloud.livekit.io or self-hosted).
     # Leave empty to keep monitoring off; the HR settings toggle only works once these are set.

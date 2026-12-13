@@ -10,10 +10,13 @@ import {
   LANGUAGES,
   useCreateWaTemplate,
   useDeleteWaTemplate,
+  useSetWaTemplateActions,
   useSyncWaTemplates,
   useWaAccount,
+  useWaFlows,
   useWaTemplates,
   type WaButton,
+  type WaButtonAction,
   type WaCategory,
   type WaTemplate,
   type WaTemplateIn,
@@ -25,6 +28,92 @@ import {
 const toName = (s: string) => s.trim().toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 120);
 const varNums = (body: string) => [...body.matchAll(/\{\{(\d+)\}\}/g)].map((m) => Number(m[1]));
 const varCount = (body: string) => Math.max(0, ...varNums(body));
+
+/* A quick reply button can also do something in the CRM when the customer taps it: start a chatbot flow
+   (Flow Templates) or let the AI assistant answer. Meta only sees a plain quick reply. */
+type BtnKind = "QUICK_REPLY" | "QR_FLOW" | "QR_AI" | "URL" | "PHONE_NUMBER";
+const btnKind = (b: WaButton): BtnKind =>
+  b.type === "QUICK_REPLY" ? (b.action === "flow" ? "QR_FLOW" : b.action === "ai" ? "QR_AI" : "QUICK_REPLY") : (b.type as BtnKind);
+function fromKind(k: BtnKind): Partial<WaButton> {
+  if (k === "QR_FLOW") return { type: "QUICK_REPLY", action: "flow" };
+  if (k === "QR_AI") return { type: "QUICK_REPLY", action: "ai", start_flow: null };
+  return { type: k, action: null, start_flow: null };
+}
+
+function FlowPicker({ value, onChange, disabled }: { value: number | null | undefined; onChange: (id: number | null) => void; disabled?: boolean }) {
+  const flows = useWaFlows();
+  return (
+    <select className="input py-2" value={value ?? ""} disabled={disabled} onChange={(e) => onChange(e.target.value ? Number(e.target.value) : null)} aria-label="Flow to start">
+      <option value="">{flows.isLoading ? "Loading flows…" : flows.data?.length ? "Choose a flow…" : "No flows yet: make one in Flow Templates"}</option>
+      {flows.data?.map((fl) => (
+        <option key={fl.id} value={fl.id}>
+          {fl.name}{fl.status === "standby" ? " (standby)" : ""}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/** On a saved template: what each quick reply button does when tapped. Saves on change; no new Meta review. */
+function ButtonActions({ t, canEdit }: { t: WaTemplate; canEdit: boolean }) {
+  const save = useSetWaTemplateActions();
+  const flows = useWaFlows();
+  const [draft, setDraft] = useState<number | null>(null); // button waiting for its flow to be chosen
+  const quick = t.buttons.map((b, i) => ({ b, i })).filter(({ b }) => b.type === "QUICK_REPLY");
+  if (!quick.length) return null;
+
+  async function change(i: number, action: WaButtonAction | null, start_flow: number | null) {
+    if (action === "flow" && !start_flow) {
+      setDraft(i);
+      return;
+    }
+    setDraft(null);
+    try {
+      await save.mutateAsync({
+        id: t.id,
+        buttons: t.buttons.map((b, j) => (j === i ? { action, start_flow } : { action: b.action ?? null, start_flow: b.start_flow ?? null })),
+      });
+      toast.success("Button action saved");
+    } catch (e) {
+      toast.error(errorMessage(e));
+    }
+  }
+
+  return (
+    <div className="mt-3 space-y-1.5">
+      <p className="text-xs font-semibold text-stone-600">When the customer taps</p>
+      {quick.map(({ b, i }) => {
+        const kind = draft === i ? "flow" : (b.action ?? "");
+        const flowName = flows.data?.find((f) => f.id === b.start_flow)?.name;
+        return (
+          <div key={i} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 text-xs">
+            <span className="truncate text-stone-700" title={b.text}>“{b.text}”</span>
+            {canEdit ? (
+              <select
+                className="input py-1 text-xs"
+                value={kind}
+                disabled={save.isPending}
+                onChange={(e) => change(i, (e.target.value || null) as WaButtonAction | null, null)}
+                aria-label={`Action for ${b.text}`}
+              >
+                <option value="">Normal reply</option>
+                <option value="flow">Start a flow</option>
+                <option value="ai">AI reply</option>
+              </select>
+            ) : (
+              <span className="text-stone-500">{b.action === "flow" ? `Flow: ${flowName ?? "?"}` : b.action === "ai" ? "AI reply" : "Normal reply"}</span>
+            )}
+            {canEdit && kind === "flow" && (
+              <div className="col-span-2">
+                <FlowPicker value={draft === i ? null : b.start_flow} disabled={save.isPending} onChange={(id) => id && change(i, "flow", id)} />
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 
 type Form = WaTemplateIn & { header: string; footer: string };
 const EMPTY: Form = {
@@ -120,6 +209,7 @@ function validate(f: Form, kind: Kind): string | null {
     if (!b.text.trim()) return "Every button needs text";
     if (b.type === "URL" && !/^https?:\/\//.test(b.url ?? "")) return "URL buttons need a link starting with https://";
     if (b.type === "PHONE_NUMBER" && !/^\+?\d{8,15}$/.test((b.phone ?? "").replace(/\s/g, ""))) return "Phone buttons need a number with country code";
+    if (b.action === "flow" && !b.start_flow) return `Choose which flow the “${b.text.trim()}” button starts`;
   }
   return null;
 }
@@ -332,11 +422,16 @@ function CreateTemplate({ open, onClose }: { open: boolean; onClose: () => void 
 
           <div>
             <p className="label">Buttons <span className="font-normal text-stone-400">(up to 3 quick replies, or 2 link/call buttons)</span></p>
+            <p className="-mt-1 mb-2 text-xs text-stone-500">
+              “Start a flow” and “AI reply” are quick replies too: when the customer taps one, the chosen chatbot flow starts or the AI assistant answers.
+            </p>
             <div className="space-y-2">
               {f.buttons.map((b, i) => (
                 <div key={i} className="grid gap-2 rounded-xl border border-stone-200 p-2.5 sm:grid-cols-[130px_1fr_1fr_auto] sm:items-center">
-                  <select className="input py-2" value={b.type} onChange={(e) => setBtn(i, { type: e.target.value as WaButton["type"] })} aria-label="Button type">
+                  <select className="input py-2" value={btnKind(b)} onChange={(e) => setBtn(i, fromKind(e.target.value as BtnKind))} aria-label="Button type">
                     <option value="QUICK_REPLY">Quick reply</option>
+                    <option value="QR_FLOW">Start a flow</option>
+                    <option value="QR_AI">AI reply</option>
                     <option value="URL">Open link</option>
                     <option value="PHONE_NUMBER">Call number</option>
                   </select>
@@ -345,6 +440,10 @@ function CreateTemplate({ open, onClose }: { open: boolean; onClose: () => void 
                     <input className="input py-2" value={b.url ?? ""} onChange={(e) => setBtn(i, { url: e.target.value })} placeholder="https://…" aria-label="Link" />
                   ) : b.type === "PHONE_NUMBER" ? (
                     <input className="input py-2" value={b.phone ?? ""} onChange={(e) => setBtn(i, { phone: e.target.value })} placeholder="+919840012345" aria-label="Phone" />
+                  ) : b.action === "flow" ? (
+                    <FlowPicker value={b.start_flow} onChange={(id) => setBtn(i, { start_flow: id })} />
+                  ) : b.action === "ai" ? (
+                    <span className="text-xs text-stone-500">AI assistant answers the tap</span>
                   ) : (
                     <span className="hidden sm:block" />
                   )}
@@ -427,6 +526,7 @@ function TemplateCard({ t, canDelete }: { t: WaTemplate; canDelete: boolean }) {
       <div className={cn("mt-3 flex-1 rounded-xl p-3", WA_WALL)}>
         <TemplateBubble header={t.header} body={t.body} footer={t.footer} buttons={t.buttons} params={t.examples} />
       </div>
+      <ButtonActions t={t} canEdit={canDelete} />
       <div className="mt-3 flex items-center justify-between text-xs text-stone-400">
         <span>Updated {relTime(t.updated_at)}</span>
         {canDelete && (

@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Link, useSearchParams } from "react-router";
-import { ArrowLeft, Ban, Bot, CheckCircle2, ChevronRight, Clock, FileText, FlaskConical, Lock, Megaphone, MessageCircle, PanelRightClose, PanelRightOpen, Pause, Play, Plug, RotateCcw, Search, Send, Sparkles, UserPlus, UserRound, Workflow, X } from "lucide-react";
+import { ArrowLeft, Ban, Bot, CheckCircle2, ChevronRight, Clock, FileText, FlaskConical, Lock, Megaphone, MessageCircle, Mic, PanelRightClose, PanelRightOpen, Pause, Play, Plug, RotateCcw, Search, Send, Sparkles, UserPlus, UserRound, Workflow, X } from "lucide-react";
 import { toast } from "sonner";
 import { Avatar, Modal, Spinner, StagePill } from "@/components/ui";
+import { VoiceNoteBubble, VoiceRecorder } from "@/components/whatsapp/VoiceNote";
 import { TemplateBubble, Ticks, WA_WALL, WaModeBanner } from "@/components/whatsapp/WaBits";
 import { errorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -17,6 +18,7 @@ import {
   useWaSend,
   useWaSendTemplate,
   useWaSimulate,
+  useWaSimulateVoice,
   useWaTemplates,
   useWaThread,
   useWaUpdateConv,
@@ -234,10 +236,21 @@ function EmptyList({ filter, searching, testMode, onSimulated }: { filter: Inbox
 
 function SimulateForm({ onDone, compact }: { onDone: (id: number) => void; compact?: boolean }) {
   const sim = useWaSimulate();
+  const simVoice = useWaSimulateVoice();
+  const [kind, setKind] = useState<"text" | "voice">("text");
+  const [audio, setAudio] = useState<{ blob: Blob; name: string } | null>(null);
   const [f, setF] = useState({ phone: "98400 12345", name: "Test Customer", text: "Hi, I saw your ad. Can you share the price details?" });
+  const pending = sim.isPending || simVoice.isPending;
   async function submit(e: FormEvent) {
     e.preventDefault();
     try {
+      if (kind === "voice") {
+        if (!audio) return void toast.error("Record a voice note or choose an audio file first.");
+        const c = await simVoice.mutateAsync({ phone: f.phone, name: f.name || undefined, file: audio.blob, filename: audio.name });
+        toast.success("Voice note received", { description: "AI is transcribing it. Open the chat to watch." });
+        setAudio(null);
+        return onDone(c.id);
+      }
       const c = await sim.mutateAsync({ phone: f.phone, name: f.name || undefined, text: f.text });
       toast.success("Message received", { description: "Open the chat to see the reply." });
       onDone(c.id);
@@ -258,12 +271,31 @@ function SimulateForm({ onDone, compact }: { onDone: (id: number) => void; compa
           <input id="sim-name" className="input bg-white py-2" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
         </div>
       </div>
-      <div>
-        <label className="label" htmlFor="sim-text">Message</label>
-        <textarea id="sim-text" rows={compact ? 2 : 3} className="input resize-none bg-white" value={f.text} onChange={(e) => setF({ ...f, text: e.target.value })} required />
+      <div className="flex gap-1 rounded-xl bg-stone-100 p-1" role="tablist">
+        {(["text", "voice"] as const).map((k) => (
+          <button
+            key={k}
+            type="button"
+            role="tab"
+            aria-selected={kind === k}
+            onClick={() => setKind(k)}
+            className={cn("flex flex-1 items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold transition", kind === k ? "bg-white text-stone-900 shadow-sm" : "text-stone-500 hover:text-stone-700")}
+          >
+            {k === "text" ? <MessageCircle className="size-3.5" /> : <Mic className="size-3.5" />} {k === "text" ? "Text" : "Voice note"}
+          </button>
+        ))}
       </div>
-      <button className="btn-primary w-full py-2" disabled={sim.isPending}>
-        {sim.isPending ? <Spinner className="size-4 text-white" /> : <FlaskConical className="size-4" />} Receive message
+      {kind === "text" ? (
+        <div>
+          <label className="label" htmlFor="sim-text">Message</label>
+          <textarea id="sim-text" rows={compact ? 2 : 3} className="input resize-none bg-white" value={f.text} onChange={(e) => setF({ ...f, text: e.target.value })} required />
+        </div>
+      ) : (
+        <VoiceRecorder value={audio} onChange={setAudio} />
+      )}
+      <button className="btn-primary w-full py-2" disabled={pending || (kind === "voice" && !audio)}>
+        {pending ? <Spinner className="size-4 text-white" /> : kind === "voice" ? <Mic className="size-4" /> : <FlaskConical className="size-4" />}{" "}
+        {kind === "voice" ? "Receive voice note" : "Receive message"}
       </button>
     </form>
   );
@@ -273,6 +305,7 @@ function SimulateForm({ onDone, compact }: { onDone: (id: number) => void; compa
 function Thread({ convId, onBack, showPanel, setShowPanel }: { convId: number; onBack: () => void; showPanel: boolean; setShowPanel: (v: boolean) => void }) {
   const thread = useWaThread(convId);
   const [drawer, setDrawer] = useState(false);
+  const [draft, setDraft] = useState<{ text: string; n: number; conv: number } | null>(null);
   const c = thread.data?.conversation;
   const msgs = thread.data?.messages ?? [];
 
@@ -291,8 +324,8 @@ function Thread({ convId, onBack, showPanel, setShowPanel }: { convId: number; o
     <>
       <section className="flex min-h-0 min-w-0 flex-1 flex-col">
         <ThreadHeader c={c} onBack={onBack} onPanel={() => (window.matchMedia("(min-width: 1280px)").matches ? setShowPanel(!showPanel) : setDrawer(true))} panelOpen={showPanel} />
-        <Messages msgs={msgs} />
-        <Composer c={c} />
+        <Messages msgs={msgs} onUseReply={(text) => setDraft((d) => ({ text, n: (d?.n ?? 0) + 1, conv: convId }))} />
+        <Composer key={c.id} c={c} draft={draft} />
       </section>
       {showPanel && (
         <aside className="hidden w-[320px] shrink-0 flex-col border-l border-stone-100 xl:flex">
@@ -433,7 +466,7 @@ function SenderLabel({ m }: { m: WaMessage }) {
   return <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-brand-800/80">{map[m.sender]}</span>;
 }
 
-function Messages({ msgs }: { msgs: WaMessage[] }) {
+function Messages({ msgs, onUseReply }: { msgs: WaMessage[]; onUseReply: (text: string) => void }) {
   const box = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const last = msgs[msgs.length - 1]?.id;
@@ -483,7 +516,11 @@ function Messages({ msgs }: { msgs: WaMessage[] }) {
                       )}
                     </div>
                   )}
-                  <p className="whitespace-pre-wrap break-words">{m.body || `[${m.type}]`}</p>
+                  {m.type === "audio" && !out ? (
+                    <VoiceNoteBubble m={m} onUseReply={onUseReply} />
+                  ) : (
+                    <p className="whitespace-pre-wrap break-words">{m.body || `[${m.type}]`}</p>
+                  )}
                   {m.status === "failed" && m.error && <p className="mt-1 text-xs font-medium text-rose-600">Not sent: {m.error}</p>}
                   <p className="mt-0.5 flex items-center justify-end gap-1 text-[10px] text-stone-400">
                     {timeOf(m.created_at)}
@@ -500,9 +537,15 @@ function Messages({ msgs }: { msgs: WaMessage[] }) {
 }
 
 // ================================================================== composer
-function Composer({ c }: { c: WaConversation }) {
+function Composer({ c, draft }: { c: WaConversation; draft: { text: string; n: number; conv: number } | null }) {
   const send = useWaSend(c.id);
   const [text, setText] = useState("");
+  const box = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (!draft || draft.conv !== c.id) return;
+    setText(draft.text);
+    box.current?.focus();
+  }, [draft, c.id]);
   const [tplOpen, setTplOpen] = useState(false);
   const [, tick] = useState(0);
   useEffect(() => {
@@ -550,6 +593,7 @@ function Composer({ c }: { c: WaConversation }) {
               <FileText className="size-4" />
             </button>
             <textarea
+              ref={box}
               className="input max-h-40 min-h-[42px] flex-1 resize-none py-2.5"
               rows={Math.min(5, Math.max(1, text.split("\n").length))}
               placeholder="Type a reply…"

@@ -19,6 +19,7 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
+from app.ai import billing
 from app.ai.llm import AIError, GeminiProvider, get_llm, llm_status
 from app.ai.schemas import LiveCoach
 from app.ai.service import COMMON_RULES, run_ai
@@ -168,17 +169,20 @@ def live_transcribe(
     if not mime.startswith("audio/"):
         mime = "audio/webm"
     try:
-        if get_settings().live_stt_provider == "gemini":
-            text, lang = _gemini_transcribe(data, mime, language, context[-300:])
-        else:
-            folder = Path(get_settings().upload_dir) / "live-tmp"
-            folder.mkdir(parents=True, exist_ok=True)
-            tmp = folder / f"{uuid.uuid4().hex}.webm"
-            try:
-                tmp.write_bytes(data)
-                text, lang = transcribe_clip(str(tmp), language=language or None, context=context[-300:])
-            finally:
-                tmp.unlink(missing_ok=True)  # never keep live audio
+        with billing.metered(user.org_id, "live_coach", units=billing.LIVE_CLIP_SECONDS / 60, user_id=user.id, ref=f"lead:{lead_id}"):
+            if get_settings().live_stt_provider == "gemini":
+                text, lang = _gemini_transcribe(data, mime, language, context[-300:])
+            else:
+                folder = Path(get_settings().upload_dir) / "live-tmp"
+                folder.mkdir(parents=True, exist_ok=True)
+                tmp = folder / f"{uuid.uuid4().hex}.webm"
+                try:
+                    tmp.write_bytes(data)
+                    text, lang = transcribe_clip(str(tmp), language=language or None, context=context[-300:])
+                finally:
+                    tmp.unlink(missing_ok=True)  # never keep live audio
+    except billing.NoCredits as e:
+        raise HTTPException(status.HTTP_402_PAYMENT_REQUIRED, e.message) from e
     except AIError as e:
         code = status.HTTP_503_SERVICE_UNAVAILABLE if e.busy else status.HTTP_422_UNPROCESSABLE_CONTENT
         raise HTTPException(code, e.message) from e
@@ -216,7 +220,7 @@ def live_coach(lead_id: int, body: CoachIn, db: DB, user: CurrentUser):
         f"Language for say_now and ask_next: {LANGUAGE_RULE[body.language]}\n"
         "All other fields in English. Return the JSON."
     )
-    coach, _ = run_ai(SYSTEM, prompt, LiveCoach)
+    coach, _ = run_ai(SYSTEM, prompt, LiveCoach, user=user, action="live_coach", units=0, ref=f"lead:{lead_id}")
     coach.risk_score = max(0, min(100, coach.risk_score))
     coach.signals = coach.signals[:3]
     coach.avoid = coach.avoid[:2]

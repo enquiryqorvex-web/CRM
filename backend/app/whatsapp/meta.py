@@ -109,6 +109,27 @@ class MetaClient:
             tpl["components"] = comps
         return self._send({"recipient_type": "individual", "to": to, "type": "template", "template": tpl})
 
+    def download_media(self, media_id: str, max_bytes: int = 16 * 1024 * 1024) -> tuple[bytes, str]:
+        """Fetch an incoming media file (voice note, image…). Meta gives a short-lived URL that needs the same token.
+        Returns (bytes, mime_type)."""
+        if self.test:
+            raise MetaError("Test mode has no Meta media to download.")
+        info = self._call("GET", media_id)
+        url, mime = info.get("url"), info.get("mime_type") or "application/octet-stream"
+        if not url:
+            raise MetaError("Meta returned no download link for this media.")
+        if int(info.get("file_size") or 0) > max_bytes:
+            raise MetaError("This file is too large to download.")
+        try:
+            r = httpx.request("GET", url, headers={"Authorization": f"Bearer {self.token}"}, timeout=60, follow_redirects=True)
+        except httpx.HTTPError as e:
+            raise MetaError(f"Couldn't download the media from Meta ({e.__class__.__name__}).") from e
+        if r.status_code >= 400:
+            raise MetaError(f"Meta media download failed (HTTP {r.status_code}). The link may have expired.")
+        if len(r.content) > max_bytes:
+            raise MetaError("This file is too large to download.")
+        return r.content, mime.split(";")[0].strip()
+
     def mark_read(self, wamid: str) -> None:
         if self.test or not wamid:
             return

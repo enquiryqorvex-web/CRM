@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from app.ai import billing
 from app.ai.llm import AIError, get_llm
 from app.core.config import get_settings
 from app.core.database import SessionLocal, utcnow
@@ -196,7 +197,9 @@ def _text_of(msg: dict) -> tuple[str, str]:
             return "text", "[form] " + ("; ".join(parts) or "submitted")
         r = i.get("button_reply") or i.get("list_reply") or {}
         return "text", r.get("title", "")
-    if t in ("image", "video", "document", "audio", "sticker"):
+    if t == "audio":  # replaced by "[voice note] <transcript>" once Voice Note Intelligence has run
+        return t, "[voice note]"
+    if t in ("image", "video", "document", "sticker"):
         part = msg.get(t, {})
         cap = part.get("caption") or part.get("filename") or ""
         return t, f"[{t}] {cap}".strip()
@@ -211,12 +214,18 @@ def _text_of(msg: dict) -> tuple[str, str]:
 
 
 def ingest_inbound(db: Session, acc: WaAccount, wa_id: str, name: str | None, text: str, *, mtype: str = "text",
-                   wamid: str | None = None, at: datetime | None = None) -> tuple[WaConversation, bool]:
-    """Store a customer message. Returns (conversation, should_auto_reply)."""
+                   wamid: str | None = None, at: datetime | None = None, media_id: str | None = None,
+                   media_mime: str | None = None, voice_jobs: list[tuple[int, bool]] | None = None) -> tuple[WaConversation, bool]:
+    """Store a customer message. Returns (conversation, should_auto_reply).
+
+    A voice note (type audio) never asks for an immediate reply: it is queued in `voice_jobs` as
+    (message id, reply afterwards) so it is transcribed first and the bots answer what the customer said."""
     if wamid and db.scalar(select(WaMessage.id).where(WaMessage.org_id == acc.org_id, WaMessage.wamid == wamid)):
         return db.scalar(select(WaConversation).where(WaConversation.org_id == acc.org_id, WaConversation.wa_id == wa_id)), False  # Meta retry
     conv = conversation_for(db, acc.org_id, wa_id, name)
-    _add(db, conv, direction="in", type=mtype, body=text, wamid=wamid, status="received", sender="customer", created_at=at or utcnow())
+    voice = {"status": "processing"} if mtype == "audio" else None
+    msg = _add(db, conv, direction="in", type=mtype, body=text, wamid=wamid, status="received", sender="customer", created_at=at or utcnow(),
+               media_id=media_id, media_mime=media_mime, voice=voice)
     words = text.strip().lower()
     if words in OPT_OUT:
         conv.opted_out = True
@@ -244,16 +253,46 @@ def ingest_inbound(db: Session, acc: WaAccount, wa_id: str, name: str | None, te
         conv.needs_human = True
     db.commit()
     MetaClient(acc).mark_read(wamid or "")
-    bots = acc.assistant_enabled or conv.flow_id or _has_live_flows(db, acc.org_id)
-    return conv, bool(bots and not conv.bot_paused and not conv.needs_human and mtype != "reaction")
+    bots = acc.assistant_enabled or conv.flow_id or _has_live_flows(db, acc.org_id) or button_action(db, conv, text) is not None
+    reply = bool(bots and not conv.bot_paused and not conv.needs_human and mtype != "reaction")
+    if voice is not None:
+        if voice_jobs is not None:
+            voice_jobs.append((msg.id, reply))
+        return conv, False
+    return conv, reply
 
 
 def _has_live_flows(db: Session, org_id: int) -> bool:
     return db.scalar(select(WaFlow.id).where(WaFlow.org_id == org_id, WaFlow.status == "live").limit(1)) is not None
 
 
-def handle_webhook(db: Session, payload: dict) -> list[int]:
-    """Process a Meta webhook body. Returns conversation ids the assistant should answer."""
+BUTTON_TAP_WINDOW = timedelta(days=30)
+
+
+def button_action(db: Session, conv: WaConversation, text: str | None) -> dict | None:
+    """The CRM action set on a template quick-reply button ("Start a flow" / "AI reply") that this message taps.
+    Meta delivers a tap as the button's text, so it is matched against the last template sent in this chat."""
+    said = (text or "").strip().casefold()
+    if not said:
+        return None
+    sent = db.scalar(
+        select(WaMessage.template_name)
+        .where(WaMessage.conversation_id == conv.id, WaMessage.direction == "out", WaMessage.type == "template",
+               WaMessage.created_at >= utcnow() - BUTTON_TAP_WINDOW)
+        .order_by(WaMessage.created_at.desc(), WaMessage.id.desc()).limit(1)
+    )
+    if not sent:
+        return None
+    for tpl in db.scalars(select(WaTemplate).where(WaTemplate.org_id == conv.org_id, WaTemplate.name == sent)):
+        for b in tpl.buttons or []:
+            if b.get("type") == "QUICK_REPLY" and b.get("action") in ("flow", "ai") and (b.get("text") or "").strip().casefold() == said:
+                return b
+    return None
+
+
+def handle_webhook(db: Session, payload: dict, voice_jobs: list[tuple[int, bool]] | None = None) -> list[int]:
+    """Process a Meta webhook body. Returns conversation ids the assistant should answer.
+    Voice notes to transcribe are added to `voice_jobs` as (message id, reply afterwards)."""
     to_answer: list[int] = []
     for entry in payload.get("entry", []):
         for change in entry.get("changes", []):
@@ -270,7 +309,10 @@ def handle_webhook(db: Session, payload: dict) -> list[int]:
                 mtype, text = _text_of(msg)
                 wa_id = msg.get("from", "")
                 ts = datetime.fromtimestamp(int(msg.get("timestamp", time.time())), tz=utcnow().tzinfo)
-                conv, reply = ingest_inbound(db, acc, wa_id, names.get(wa_id), text, mtype=mtype, wamid=msg.get("id"), at=ts)
+                media = msg.get(mtype) if mtype in ("image", "video", "document", "audio", "sticker") else None
+                conv, reply = ingest_inbound(db, acc, wa_id, names.get(wa_id), text, mtype=mtype, wamid=msg.get("id"), at=ts,
+                                             media_id=(media or {}).get("id"), media_mime=(media or {}).get("mime_type"),
+                                             voice_jobs=voice_jobs)
                 if reply and conv:
                     to_answer.append(conv.id)
             for st in v.get("statuses", []):
@@ -345,16 +387,34 @@ def run_flows(db: Session, acc: WaAccount, conv: WaConversation, text: str) -> b
     live = list(db.scalars(select(WaFlow).where(WaFlow.org_id == acc.org_id, WaFlow.status == "live").order_by(WaFlow.updated_at.desc())))
     trigger = next((f for f in live if fl.matches_keyword(text, f.keywords)), None)
     current = db.get(WaFlow, conv.flow_id) if conv.flow_id else None
-    if current and current.status != "live":
-        current = None
+    if current and current.status != "live" and not conv.flow_by_button:
+        current = None  # switched off mid-chat (a flow a template button started runs on while in standby)
     if trigger and (not current or trigger.id != current.id or not conv.flow_node):
         flow, out = trigger, fl.begin(trigger.nodes)  # a trigger word always (re)starts its flow
         flow.runs = (flow.runs or 0) + 1
+        conv.flow_by_button = False
     elif current and conv.flow_node:
         flow, out = current, fl.step(current.nodes, conv.flow_node, text)
     else:
         conv.flow_id = conv.flow_node = None
         return False
+    _apply_flow(db, acc, conv, flow, out)
+    return True
+
+
+def start_flow(db: Session, acc: WaAccount, conv: WaConversation, flow_id: object) -> bool:
+    """A template button set to "Start a flow" was tapped: run that flow from its start, live or standby."""
+    flow = db.get(WaFlow, flow_id) if isinstance(flow_id, int) else None
+    if not flow or flow.org_id != conv.org_id or not flow.nodes:
+        return False
+    flow.runs = (flow.runs or 0) + 1
+    conv.flow_by_button = True
+    _apply_flow(db, acc, conv, flow, fl.begin(flow.nodes))
+    return True
+
+
+def _apply_flow(db: Session, acc: WaAccount, conv: WaConversation, flow: WaFlow, out: fl.Outcome) -> None:
+    """Send a flow step's messages, save its answers into the lead and move the chat to the next node."""
     for r in out.replies:
         send_flow_reply(db, acc, conv, r)
     if out.saves:
@@ -370,11 +430,11 @@ def run_flows(db: Session, acc: WaAccount, conv: WaConversation, text: str) -> b
     if out.ended:
         flow.completed = (flow.completed or 0) + 1
         conv.flow_id = conv.flow_node = None
+        conv.flow_by_button = False
     else:
         conv.flow_id, conv.flow_node = flow.id, out.node_id
     conv.flow_at = utcnow()
     db.commit()
-    return True
 
 
 def assistant_reply(conv_id: int) -> None:
@@ -388,16 +448,31 @@ def assistant_reply(conv_id: int) -> None:
         if conv.bot_paused or conv.opted_out or conv.needs_human:
             return
         last = db.scalar(select(WaMessage).where(WaMessage.conversation_id == conv.id).order_by(WaMessage.created_at.desc(), WaMessage.id.desc()).limit(1))
-        if last and last.direction == "in" and run_flows(db, acc, conv, last.body or ""):
+        inbound = (last.body or "") if last and last.direction == "in" else None
+        tap = button_action(db, conv, inbound) if inbound is not None else None
+        if tap and tap.get("action") == "flow" and start_flow(db, acc, conv, tap.get("start_flow")):
             return
-        if not acc.assistant_enabled or conv.bot_paused or conv.needs_human or conv.opted_out:
+        force_ai = bool(tap and tap.get("action") == "ai")  # the button asks for the assistant, even when it is switched off
+        if force_ai:
+            conv.flow_id = conv.flow_node = None
+            conv.flow_by_button = False
+        elif inbound is not None and run_flows(db, acc, conv, inbound):
+            return
+        if not (acc.assistant_enabled or force_ai) or conv.bot_paused or conv.needs_human or conv.opted_out:
+            db.commit()
             return
         org = db.get(Organization, conv.org_id)
         lead = db.get(Lead, conv.lead_id) if conv.lead_id else None
         hist = history_of(db, conv.id)
         first_contact = sum(1 for w, _ in hist if w == "business") == 0
         try:
-            out = run_assistant(acc, org, hist, lead)
+            with billing.metered(conv.org_id, "wa_auto_reply", ref=f"conv:{conv.id}"):
+                out = run_assistant(acc, org, hist, lead)
+        except billing.NoCredits as e:  # wallet empty: a person takes over instead of the bot going silent
+            log.warning("assistant skipped for conv %s: %s", conv_id, e.message)
+            conv.needs_human = True
+            db.commit()
+            return
         except AIError as e:
             log.warning("assistant failed for conv %s: %s", conv_id, e.message)
             conv.needs_human = True

@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import update
 
+from app.ai import billing
 from app.ai.llm import AIError, get_llm
 from app.ai.schemas import CallInsights
 from app.ai.stt import transcribe
@@ -137,32 +138,8 @@ def process_call(call_id: int) -> None:
         if lead is None:
             raise AIError("This lead no longer exists.", retryable=False)
         tz = org_tz(org.timezone if org else None)
-
-        # On retry, reuse an existing transcript instead of re-running Whisper.
-        if call.source == "audio" and call.audio_path and not (call.transcript or "").strip():
-            _set(db, call_id, status=CallStatus.transcribing, error=None)
-            t = transcribe(call.audio_path)
-            _set(db, call_id, transcript=t.text, language=t.language, duration_sec=t.duration_sec, stt_model=t.model)
-            transcript = t.text
-        else:
-            transcript = call.transcript or ""
-        if len(transcript.strip()) < 20:
-            raise AIError("The transcript is too short to analyse.", retryable=False)
-
-        llm = get_llm()
-        if llm is None:
-            raise AIError("AI analysis is not configured. Add GEMINI_API_KEY to backend/.env and restart.", retryable=False)
-        _set(db, call_id, status=CallStatus.analyzing, error=None)
-        now_local = utcnow().astimezone(tz).replace(second=0, microsecond=0)
-        fields = call_fields(lead, org)
-        insights = llm.generate_structured(system=SYSTEM_PROMPT, prompt=build_prompt(lead, transcript, now_local, fields), schema=CallInsights)
-        insights = sanitize(insights, lead, now_local, fields)
-        data = insights.model_dump(mode="json")
-        # Exact instant for the UI (followup_at is wall-clock time in the org's timezone).
-        data["followup_at_utc"] = (
-            datetime.fromisoformat(insights.followup_at).replace(tzinfo=tz).astimezone(UTC).isoformat() if insights.followup_at else None
-        )
-        _set(db, call_id, status=CallStatus.ready, insights=data, llm_model=f"{llm.name}:{llm.model}")
+        with billing.metered(call.org_id, "call_analysis", user_id=call.user_id, ref=f"call:{call_id}"):
+            _analyse(db, call, lead, org, tz)
     except AIError as e:
         log.warning("Call %s failed: %s", call_id, e.message)
         db.rollback()
@@ -174,6 +151,35 @@ def process_call(call_id: int) -> None:
     finally:
         db.close()
 
+
+def _analyse(db, call: CallAnalysis, lead: Lead, org: Organization | None, tz) -> None:
+    """Transcribe (if needed) and analyse one call. Raises AIError on failure."""
+    call_id = call.id
+    # On retry, reuse an existing transcript instead of re-running Whisper.
+    if call.source == "audio" and call.audio_path and not (call.transcript or "").strip():
+        _set(db, call_id, status=CallStatus.transcribing, error=None)
+        t = transcribe(call.audio_path)
+        _set(db, call_id, transcript=t.text, language=t.language, duration_sec=t.duration_sec, stt_model=t.model)
+        transcript = t.text
+    else:
+        transcript = call.transcript or ""
+    if len(transcript.strip()) < 20:
+        raise AIError("The transcript is too short to analyse.", retryable=False)
+
+    llm = get_llm()
+    if llm is None:
+        raise AIError("AI analysis is not configured. Add GEMINI_API_KEY to backend/.env and restart.", retryable=False)
+    _set(db, call_id, status=CallStatus.analyzing, error=None)
+    now_local = utcnow().astimezone(tz).replace(second=0, microsecond=0)
+    fields = call_fields(lead, org)
+    insights = llm.generate_structured(system=SYSTEM_PROMPT, prompt=build_prompt(lead, transcript, now_local, fields), schema=CallInsights)
+    insights = sanitize(insights, lead, now_local, fields)
+    data = insights.model_dump(mode="json")
+    # Exact instant for the UI (followup_at is wall-clock time in the org's timezone).
+    data["followup_at_utc"] = (
+        datetime.fromisoformat(insights.followup_at).replace(tzinfo=tz).astimezone(UTC).isoformat() if insights.followup_at else None
+    )
+    _set(db, call_id, status=CallStatus.ready, insights=data, llm_model=f"{llm.name}:{llm.model}")
 
 def recover_interrupted() -> int:
     """Calls stuck mid-processing (server restarted) become 'failed' so users can retry them."""

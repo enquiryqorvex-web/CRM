@@ -7,7 +7,7 @@ Create the first owner with:  python -m app.create_owner --email you@example.com
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -15,9 +15,11 @@ from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func, select
 
+from app.ai import billing
+from app.core.database import utcnow
 from app.core.security import create_access_token, decode_access_token, hash_password, verify_password
 from app.deps import DB, bearer
-from app.models import Lead, Organization, PlatformOwner, Role, User, WalletTxn
+from app.models import AiUsage, Lead, Organization, PlatformOwner, Role, User, WalletTxn
 
 router = APIRouter(prefix="/api/owner", tags=["owner"])
 
@@ -385,3 +387,126 @@ def update_owner(owner_id: int, body: OwnerUpdate, db: DB, me: Owner):
         o.password_hash = hash_password(body.password)
     db.commit()
     return _owner_row(o)
+
+
+# ---------------------------------------------------------------- AI spend & price list
+class AiAction(BaseModel):
+    key: str
+    label: str
+    unit: str
+    price: float
+    typical_cost: float
+
+
+class AiSettingsOut(BaseModel):
+    charge_wallet: bool
+    usd_inr: float
+    low_balance_alert: float
+    actions: list[AiAction]
+    model_prices: dict[str, list[float]]
+
+
+class AiSettingsIn(BaseModel):
+    charge_wallet: bool | None = None
+    usd_inr: float | None = Field(None, ge=50, le=200)
+    low_balance_alert: float | None = Field(None, ge=0, le=100_000)
+    prices: dict[str, float] | None = None
+    model_prices: dict[str, list[float]] | None = None
+
+
+def _ai_settings_out(s: dict) -> AiSettingsOut:
+    return AiSettingsOut(
+        charge_wallet=s["charge_wallet"], usd_inr=s["usd_inr"], low_balance_alert=s["low_balance_alert"], model_prices=s["model_prices"],
+        actions=[AiAction(key=k, label=v[0], unit=v[1], price=s["prices"][k], typical_cost=v[3]) for k, v in billing.ACTIONS.items()],
+    )
+
+
+@router.get("/ai/settings", response_model=AiSettingsOut)
+def ai_settings(db: DB, _: Owner):
+    return _ai_settings_out(billing.load_settings(db))
+
+
+@router.put("/ai/settings", response_model=AiSettingsOut)
+def save_ai_settings(body: AiSettingsIn, db: DB, _: Owner):
+    data = body.model_dump(exclude_none=True)
+    if "prices" in data:
+        bad = [k for k, v in data["prices"].items() if k not in billing.ACTIONS or not 0 <= v <= 1000]
+        if bad:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"Prices must be ₹0–1000 for known AI actions ({', '.join(bad)})")
+        data["prices"] = {**billing.load_settings(db)["prices"], **{k: round(v, 2) for k, v in data["prices"].items()}}
+    if "model_prices" in data:
+        for m, p in data["model_prices"].items():
+            if len(p) != 2 or not all(0 <= x <= 1000 for x in p) or not m.strip():
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"Model price for '{m}' must be [input, output] USD per 1M tokens")
+    return _ai_settings_out(billing.save_settings(db, data))
+
+
+def _since(days: int):
+    return utcnow() - timedelta(days=days)
+
+
+def _agg(rows) -> dict:
+    return {"qty": round(rows[0] or 0, 2), "charged": round(rows[1] or 0, 2), "cost": round(rows[2] or 0, 2)}
+
+
+@router.get("/ai/spend")
+def ai_spend(db: DB, _: Owner, days: int = Query(30, ge=1, le=365)):
+    """AI Spend: what companies were charged for AI vs what Gemini cost us, per action, per company and per day."""
+    since = _since(days)
+    cols = (func.sum(AiUsage.units), func.sum(AiUsage.charged), func.sum(AiUsage.cost))
+    base = select(*cols).where(AiUsage.created_at >= since)
+    tot = _agg(db.execute(base).one())
+    by_action = []
+    for key, qty, charged, cost in db.execute(
+        select(AiUsage.action, *cols).where(AiUsage.created_at >= since).group_by(AiUsage.action)
+    ).all():
+        a = _agg((qty, charged, cost))
+        label, unit = billing.ACTIONS.get(key, (key, "use"))[:2]
+        by_action.append({"key": key, "label": label, "unit": unit, **a, "profit": round(a["charged"] - a["cost"], 2),
+                          "avg_cost": round(a["cost"] / a["qty"], 3) if a["qty"] else 0})
+    by_action.sort(key=lambda x: -x["cost"])
+    s = billing.load_settings(db)
+    by_company = []
+    rows = db.execute(
+        select(Organization.id, Organization.name, Organization.wallet_balance, *cols)
+        .join(AiUsage, AiUsage.org_id == Organization.id).where(AiUsage.created_at >= since).group_by(Organization.id)
+    ).all()
+    for oid, name, bal, qty, charged, cost in rows:
+        a = _agg((qty, charged, cost))
+        by_company.append({"org_id": oid, "name": name, "wallet_balance": round(bal or 0, 2), **a, "profit": round(a["charged"] - a["cost"], 2),
+                           "low_balance": (bal or 0) < s["low_balance_alert"]})
+    by_company.sort(key=lambda x: -x["charged"] - x["cost"])
+    daily: dict[str, dict] = {}
+    for created, charged, cost in db.execute(select(AiUsage.created_at, AiUsage.charged, AiUsage.cost).where(AiUsage.created_at >= since)):
+        d = daily.setdefault(created.date().isoformat(), {"date": created.date().isoformat(), "charged": 0.0, "cost": 0.0})
+        d["charged"] += charged or 0
+        d["cost"] += cost or 0
+    return {
+        "days": days, "charge_wallet": s["charge_wallet"],
+        "totals": {**tot, "profit": round(tot["charged"] - tot["cost"], 2), "companies": len(by_company),
+                   "failed_cost": round(db.scalar(select(func.sum(AiUsage.cost)).where(AiUsage.created_at >= since, AiUsage.status == "failed")) or 0, 2)},
+        "by_action": by_action, "by_company": by_company,
+        "daily": [{**d, "charged": round(d["charged"], 2), "cost": round(d["cost"], 2)} for d in sorted(daily.values(), key=lambda x: x["date"])],
+    }
+
+
+@router.get("/orgs/{org_id}/ai")
+def org_ai_spend(org_id: int, db: DB, _: Owner, days: int = Query(30, ge=1, le=365)):
+    """One company's AI usage: per action totals and the latest AI actions."""
+    _org(db, org_id)
+    since = _since(days)
+    cols = (func.sum(AiUsage.units), func.sum(AiUsage.charged), func.sum(AiUsage.cost))
+    by_action = []
+    for key, qty, charged, cost in db.execute(
+        select(AiUsage.action, *cols).where(AiUsage.org_id == org_id, AiUsage.created_at >= since).group_by(AiUsage.action)
+    ).all():
+        a = _agg((qty, charged, cost))
+        label, unit = billing.ACTIONS.get(key, (key, "use"))[:2]
+        by_action.append({"key": key, "label": label, "unit": unit, **a, "profit": round(a["charged"] - a["cost"], 2)})
+    by_action.sort(key=lambda x: -x["charged"] - x["cost"])
+    recent = db.scalars(select(AiUsage).where(AiUsage.org_id == org_id).order_by(AiUsage.created_at.desc(), AiUsage.id.desc()).limit(50))
+    return {
+        "by_action": by_action,
+        "recent": [{"id": u.id, "action": u.action, "label": billing.label(u.action), "units": u.units, "charged": u.charged, "cost": round(u.cost, 4),
+                    "tokens": u.input_tokens + u.output_tokens, "model": u.model, "status": u.status, "created_at": u.created_at} for u in recent],
+    }

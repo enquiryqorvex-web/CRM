@@ -62,7 +62,7 @@ def copilot(body: CopilotIn, db: DB, user: CurrentUser):
         f"Language for scripts and follow_up_question: {LANGUAGE_RULE[body.language]}\n"
         "Other fields in English. Return the JSON."
     )
-    answer, _ = run_ai(SYSTEM, prompt, CopilotAnswer)
+    answer, _ = run_ai(SYSTEM, prompt, CopilotAnswer, user=user, action="copilot")
     order = {"empathise": 0, "value": 1, "question": 2}
     answer.responses = sorted(answer.responses, key=lambda r: order[r.style])[:3]
     answer.avoid = answer.avoid[:3]
