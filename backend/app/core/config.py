@@ -1,10 +1,25 @@
+import json
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import BeforeValidator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
+
+
+def _parse_cors_origins(v: object) -> list[str]:
+    if isinstance(v, list):
+        return [str(x).strip().rstrip("/") for x in v if str(x).strip()]
+    if isinstance(v, str):
+        s = v.strip()
+        if not s:
+            return []
+        if s.startswith("["):
+            return [str(x).strip().rstrip("/") for x in json.loads(s) if str(x).strip()]
+        return [part.strip().rstrip("/") for part in s.split(",") if part.strip()]
+    return []
 
 
 class Settings(BaseSettings):
@@ -15,7 +30,11 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./qorvex.db"
     jwt_secret: str = "change-me-in-production"
     jwt_expire_minutes: int = 60 * 24 * 7
-    cors_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
+    cors_origins: Annotated[list[str], NoDecode, BeforeValidator(_parse_cors_origins)] = [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ]
+    cors_origin_regex: str = ""
 
     # ---------------- AI: LLM (call analysis) ----------------
     # Swap providers later by changing these values only — no code changes in the routes.
@@ -51,6 +70,12 @@ class Settings(BaseSettings):
     # gemini: fast (~2 s per clip) and good with Tamil/Tanglish; audio clips are sent to Google.
     # local_whisper: stays on your server, but needs a GPU to keep up live (CPU is 3-20x slower than real time).
     live_stt_provider: Literal["gemini", "local_whisper"] = "gemini"
+
+    # ---------------- WhatsApp Voice Note Intelligence ----------------
+    # Customer voice notes are transcribed, summarised and turned into lead details + a suggested reply.
+    # gemini: fast and good with Tamil/Tanglish; the clip is sent to Google. Falls back to local Whisper
+    # when no Gemini key is set. local_whisper: stays on your server (slower on CPU).
+    voice_note_stt_provider: Literal["gemini", "local_whisper"] = "gemini"
 
     # ---------------- Live monitoring (LiveKit) ----------------
     # Camera + screen streams go through a LiveKit server (cloud.livekit.io or self-hosted).
@@ -90,6 +115,11 @@ class Settings(BaseSettings):
     # ---------------- Uploads ----------------
     upload_dir: str = str(BACKEND_DIR / "uploads")
     max_upload_mb: int = 60
+
+    # ---------------- Optional initial /owner bootstrap ----------------
+    initial_owner_email: str = ""
+    initial_owner_password: str = ""
+    initial_owner_name: str = "Qorvex Owner"
 
 
 @lru_cache

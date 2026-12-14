@@ -11,10 +11,11 @@ from datetime import datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, File, Form, Header, HTTPException, Query, Request, Response, UploadFile, status
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 
+from app.ai import billing
 from app.ai.llm import AIError
 from app.ai.service import run_ai
 from app.core.config import get_settings
@@ -28,6 +29,7 @@ from app.whatsapp import ai as wai
 from app.whatsapp import flow_masters as fm
 from app.whatsapp import flows
 from app.whatsapp import service as svc
+from app.whatsapp import voice as wvoice
 from app.whatsapp.crypto import decrypt, encrypt, hash_key
 from app.whatsapp.meta import MetaClient, MetaError, var_count
 
@@ -177,8 +179,11 @@ async def receive_webhook(request: Request, bg: BackgroundTasks, db: DB, x_hub_s
             good = "sha256=" + hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()
             if not hmac.compare_digest(good, x_hub_signature_256):
                 raise HTTPException(403, "Bad signature")
-    for conv_id in svc.handle_webhook(db, payload):
+    voice_jobs: list[tuple[int, bool]] = []
+    for conv_id in svc.handle_webhook(db, payload, voice_jobs):
         bg.add_task(svc.assistant_reply, conv_id)
+    for msg_id, reply in voice_jobs:
+        bg.add_task(wvoice.process, msg_id, reply)
     return {"ok": True}
 
 
@@ -215,6 +220,8 @@ class MsgOut(BaseModel):
     sender: str
     user_name: str | None = None
     created_at: datetime
+    voice: dict | None = None  # Voice Note Intelligence (incoming audio)
+    has_audio: bool = False
 
 
 def _conv_out(c: WaConversation) -> ConvOut:
@@ -228,8 +235,12 @@ def _conv_out(c: WaConversation) -> ConvOut:
 
 
 def _msg_out(m: WaMessage) -> MsgOut:
+    voice = None
+    if m.voice is not None:
+        voice = {k: v for k, v in m.voice.items() if k != "file"}
     return MsgOut(id=m.id, direction=m.direction, type=m.type, body=m.body, template_name=m.template_name, status=m.status,
-                  error=m.error, sender=m.sender, user_name=m.user.name if m.user else None, created_at=m.created_at)
+                  error=m.error, sender=m.sender, user_name=m.user.name if m.user else None, created_at=m.created_at,
+                  voice=voice, has_audio=bool(m.voice and m.voice.get("file")) or (m.type == "audio" and bool(m.media_id)))
 
 
 def _scoped(user: User):
@@ -278,7 +289,9 @@ def list_conversations(db: DB, user: CurrentUser, q: str | None = None,
         qq = qq.where(WaConversation.assigned_to.is_(None))
     if q and q.strip():
         like = f"%{q.strip()}%"
-        qq = qq.where(or_(WaConversation.name.ilike(like), WaConversation.wa_id.like(f"%{re.sub(r'[^0-9]', '', q) or '~'}%"), WaConversation.last_preview.ilike(like)))
+        in_msgs = select(WaMessage.id).where(WaMessage.conversation_id == WaConversation.id, WaMessage.body.ilike(like)).exists()
+        qq = qq.where(or_(WaConversation.name.ilike(like), WaConversation.wa_id.like(f"%{re.sub(r'[^0-9]', '', q) or '~'}%"),
+                          WaConversation.last_preview.ilike(like), in_msgs))  # any message, incl. voice note transcripts
     rows = db.scalars(qq.order_by(WaConversation.last_message_at.desc().nulls_last(), WaConversation.id.desc()).limit(limit)).all()
     return InboxOut(items=[_conv_out(c) for c in rows], counts=counts)
 
@@ -438,6 +451,68 @@ def simulate_incoming(body: SimulateIn, bg: BackgroundTasks, db: DB, user: Curre
     return _conv_out(c)
 
 
+@router.post("/simulate/voice", response_model=ConvOut)
+async def simulate_voice(bg: BackgroundTasks, db: DB, user: CurrentUser, file: UploadFile = File(...), phone: str = Form(...),
+                         name: str | None = Form(None)):
+    """Test mode: pretend a customer sent a WhatsApp voice note (upload or record one) to try Voice Note Intelligence."""
+    acc = svc.get_account(db, user.org_id)
+    if acc.mode == "live":
+        raise HTTPException(409, "Simulator works in test mode only.")
+    wa = svc.wa_digits(phone)
+    if not wa:
+        raise HTTPException(422, "Enter a valid mobile number")
+    data = await file.read(wvoice.MAX_BYTES + 1)
+    if not data:
+        raise HTTPException(422, "The audio file is empty")
+    if len(data) > wvoice.MAX_BYTES:
+        raise HTTPException(413, "Voice notes can be at most 16 MB (WhatsApp's limit)")
+    jobs: list[tuple[int, bool]] = []
+    c, _ = svc.ingest_inbound(db, acc, wa, (name or "").strip() or None, wvoice.PREFIX, mtype="audio",
+                              media_mime=file.content_type, voice_jobs=jobs)
+    for msg_id, reply in jobs:
+        m = db.get(WaMessage, msg_id)
+        m.voice = {**(m.voice or {}), "file": wvoice.save_audio(user.org_id, msg_id, data, file.content_type, file.filename)}
+        db.commit()
+        bg.add_task(wvoice.process, msg_id, reply)
+    return _conv_out(c)
+
+
+def _voice_msg(db, user: User, msg_id: int) -> WaMessage:
+    m = db.scalar(select(WaMessage).where(WaMessage.id == msg_id, WaMessage.org_id == user.org_id, WaMessage.type == "audio"))
+    if not m:
+        raise HTTPException(404, "Voice note not found")
+    _conv(db, user, m.conversation_id)  # reps: only their own chats
+    return m
+
+
+@router.get("/messages/{msg_id}/audio")
+def voice_audio(msg_id: int, db: DB, user: CurrentUser):
+    """Play a customer's voice note in the inbox (downloaded from Meta the first time if needed)."""
+    m = _voice_msg(db, user, msg_id)
+    path = wvoice.audio_path(m)
+    if path is None and m.media_id:
+        try:
+            data, mime = MetaClient(svc.get_account(db, user.org_id)).download_media(m.media_id, wvoice.MAX_BYTES)
+        except MetaError as e:
+            raise HTTPException(502, e.message) from e
+        m.voice = {**(m.voice or {}), "file": wvoice.save_audio(m.org_id, m.id, data, mime or m.media_mime)}
+        db.commit()
+        path = wvoice.audio_path(m)
+    if path is None:
+        raise HTTPException(404, "The audio for this voice note isn't available")
+    return FileResponse(path, media_type=wvoice.mime_of(path))
+
+
+@router.post("/messages/{msg_id}/voice", response_model=MsgOut)
+def voice_retry(msg_id: int, bg: BackgroundTasks, db: DB, user: CurrentUser):
+    """Run Voice Note Intelligence again (e.g. after the AI was busy). Never sends anything to the customer."""
+    m = _voice_msg(db, user, msg_id)
+    m.voice = {**(m.voice or {}), "status": "processing", "error": None}
+    db.commit()
+    bg.add_task(wvoice.process, m.id, False)
+    return _msg_out(m)
+
+
 # ================================================================== assistant
 class AssistantCfg(BaseModel):
     assistant_enabled: bool = False
@@ -501,7 +576,10 @@ def try_assistant(body: TryIn, db: DB, user: CurrentUser):
         acc = WaAccount(**{**{k: getattr(acc, k) for k in ("org_id", "verify_token")}, **body.config.model_dump()})
     org = db.get(Organization, user.org_id)
     try:
-        return svc.run_assistant(acc, org, [(t.role, t.text) for t in body.messages], None)
+        with billing.metered(user.org_id, "wa_auto_reply", user_id=user.id, ref="playground"):
+            return svc.run_assistant(acc, org, [(t.role, t.text) for t in body.messages], None)
+    except billing.NoCredits as e:
+        raise HTTPException(402, e.message) from e
     except AIError as e:
         raise HTTPException(502 if e.retryable else 503, e.message) from e
 
@@ -514,6 +592,35 @@ class ButtonIn(BaseModel):
     phone: str | None = Field(default=None, max_length=20)
     flow_id: str | None = Field(default=None, max_length=40, pattern=r"^\d*$")  # FLOW: the Flow's ID from WhatsApp Manager
     navigate_screen: str | None = Field(default=None, max_length=60)  # FLOW: first screen to open (optional)
+    # QUICK_REPLY only, CRM-side: what happens when the customer taps it. Meta never sees these.
+    action: Literal["flow", "ai"] | None = None
+    start_flow: int | None = None  # action "flow": a Flow Templates chatbot flow of this organisation
+
+
+class ButtonActionIn(BaseModel):
+    action: Literal["flow", "ai"] | None = None
+    start_flow: int | None = None
+
+
+class TemplateActionsIn(BaseModel):
+    buttons: list[ButtonActionIn] = Field(max_length=10)  # one per template button, in order
+
+
+def _button_action(db, org_id: int, btype: str, action: str | None, start_flow: int | None) -> dict:
+    """Check a button's tap action and return the keys to store on it ({} for none)."""
+    if not action:
+        return {}
+    if btype != "QUICK_REPLY":
+        raise HTTPException(422, "Only quick reply buttons can start a flow or an AI reply")
+    if action == "ai":
+        return {"action": "ai"}
+    f = db.scalar(select(WaFlow).where(WaFlow.id == start_flow, WaFlow.org_id == org_id)) if start_flow else None
+    if not f:
+        raise HTTPException(422, "Choose which flow the button starts")
+    problems = [p for p in flows.issues(f.nodes, ["button"])]  # a button-started flow needs no trigger keyword
+    if problems:
+        raise HTTPException(422, f"Flow '{f.name}' isn't ready: {problems[0]}")
+    return {"action": "flow", "start_flow": f.id}
 
 
 class TemplateIn(BaseModel):
@@ -584,7 +691,8 @@ def create_template(body: TemplateIn, db: DB, user: Manager):
         raise HTTPException(422, "Meta rejects templates that start or end with a variable. Add some words around it.")
     t = WaTemplate(org_id=user.org_id, name=name, language=body.language, category=body.category, header=(body.header or "").strip() or None,
                    body=body.body.strip(), footer=(body.footer or "").strip() or None,
-                   buttons=[{k: v for k, v in b.model_dump().items() if v not in (None, "")} for b in body.buttons],
+                   buttons=[{**{k: v for k, v in b.model_dump(exclude={"action", "start_flow"}).items() if v not in (None, "")},
+                             **_button_action(db, user.org_id, b.type, b.action, b.start_flow)} for b in body.buttons],
                    examples=[e.strip() for e in body.examples][:n], status="PENDING")
     return _submit_template(t, db, user)
 
@@ -640,16 +748,36 @@ def sync_templates(db: DB, user: Manager):
         t.footer = (comps.get("FOOTER") or {}).get("text") or t.footer
         btns = (comps.get("BUTTONS") or {}).get("buttons") or []
         if btns:
+            # Keep the CRM-only tap actions (start a flow / AI reply) of quick reply buttons Meta still has
+            kept = {(b.get("text") or "").strip(): {k: b[k] for k in ("action", "start_flow") if k in b}
+                    for b in (t.buttons or []) if b.get("type") == "QUICK_REPLY" and b.get("action")}
             t.buttons = [{"type": b.get("type"), "text": b.get("text"), **({"url": b["url"]} if b.get("url") else {}),
                           **({"phone": b["phone_number"]} if b.get("phone_number") else {}),
                           **({"flow_id": str(b["flow_id"])} if b.get("flow_id") else {}),
                           **({"navigate_screen": b["navigate_screen"]} if b.get("navigate_screen") else {}),
-                          **({"otp_type": b["otp_type"]} if b.get("otp_type") else {})} for b in btns]
+                          **({"otp_type": b["otp_type"]} if b.get("otp_type") else {}),
+                          **(kept.get((b.get("text") or "").strip(), {}) if b.get("type") == "QUICK_REPLY" else {})} for b in btns]
         ex = ((comps.get("BODY") or {}).get("example") or {}).get("body_text") or [[]]
         t.examples = ex[0] if ex else []
         t.updated_at = utcnow()
     db.commit()
     return list_templates(db, user)
+
+
+@router.put("/templates/{tpl_id}/actions", response_model=TemplateOut)
+def set_template_actions(tpl_id: int, body: TemplateActionsIn, db: DB, user: Manager):
+    """What each quick reply button does when tapped (start a flow / AI reply). CRM-only, so an approved
+    template changes straight away, with no new review by Meta."""
+    t = db.scalar(select(WaTemplate).where(WaTemplate.id == tpl_id, WaTemplate.org_id == user.org_id))
+    if not t:
+        raise HTTPException(404, "Template not found")
+    old = t.buttons or []
+    if len(body.buttons) != len(old):
+        raise HTTPException(422, "Send one entry per template button")
+    t.buttons = [{**{k: v for k, v in b.items() if k not in ("action", "start_flow")},
+                  **_button_action(db, user.org_id, b.get("type", ""), a.action, a.start_flow)} for b, a in zip(old, body.buttons)]
+    db.commit()
+    return _tpl_out(t)
 
 
 @router.delete("/templates/{tpl_id}", status_code=204)
@@ -989,7 +1117,8 @@ def extract_from_chat(conv_id: int, db: DB, user: CurrentUser):
     if not any(w == "customer" for w, _ in hist):
         raise HTTPException(422, "The customer hasn't written anything yet")
     org = db.get(Organization, user.org_id)
-    out, model = run_ai(wai.extraction_system(org), wai.chat_block(hist) + "\n\nReturn the JSON.", wai.ChatExtraction)
+    out, model = run_ai(wai.extraction_system(org), wai.chat_block(hist) + "\n\nReturn the JSON.", wai.ChatExtraction,
+                        user=user, action="wa_extract", ref=f"conv:{c.id}")
     return ExtractOut(**out.model_dump(), model=model)
 
 
@@ -1375,13 +1504,17 @@ def generate_flow(body: FlowGenIn, db: DB, user: Manager):
     allowed = set(wai.STANDARD_KEYS) | {f["key"] for f in fields_for(org)}
     system = fm.draft_system(org, wai.field_catalogue(org))
     prompt = f"<description>\n{body.description.strip()}\n</description>\n\nReturn the JSON."
-    draft, _ = run_ai(system, prompt, fm.FlowDraft)
-    problems = fm.draft_problems(draft, allowed)
-    if problems:  # one repair round: small models sometimes skip nodes they link to
-        fixed, _ = run_ai(system, prompt + "\n\nYour previous answer had these problems. Fix them and return the full JSON again:\n- "
-                          + "\n- ".join(problems) + "\n\nPrevious answer:\n" + draft.model_dump_json(), fm.FlowDraft)
-        if len(fm.draft_problems(fixed, allowed)) < len(problems):
-            draft = fixed
+    try:
+        with billing.metered(user.org_id, "flow_builder", user_id=user.id):  # the repair round is part of the same charge
+            draft, _ = run_ai(system, prompt, fm.FlowDraft)
+            problems = fm.draft_problems(draft, allowed)
+            if problems:  # one repair round: small models sometimes skip nodes they link to
+                fixed, _ = run_ai(system, prompt + "\n\nYour previous answer had these problems. Fix them and return the full JSON again:\n- "
+                                  + "\n- ".join(problems) + "\n\nPrevious answer:\n" + draft.model_dump_json(), fm.FlowDraft)
+                if len(fm.draft_problems(fixed, allowed)) < len(problems):
+                    draft = fixed
+    except billing.NoCredits as e:
+        raise HTTPException(402, e.message) from e
     return FlowIn(name=draft.name[:120] or "New flow", description=body.description.strip()[:1000],
                   category=draft.category if draft.category in FLOW_CATS else "Other", status="standby",
                   keywords=[k.strip().lower()[:40] for k in draft.keywords if k.strip()][:10], nodes=fm.draft_to_nodes(draft, allowed))

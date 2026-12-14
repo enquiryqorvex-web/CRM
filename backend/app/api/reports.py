@@ -148,7 +148,7 @@ def lost_deal_insights(db: DB, user: CurrentUser, days: int = Query(90, ge=7, le
         f"<data>\nCompany industry: {org.industry or 'unknown'}\nScope: {'whole team' if is_manager(user) else 'one sales rep'}\n"
         f"Statistics (JSON, money in INR):\n{json.dumps(stats, default=str)}\n</data>\n\nReturn the lost deal insights JSON."
     )
-    result, model = run_ai(LOST_SYSTEM, prompt, LostDealInsights)
+    result, model = run_ai(LOST_SYSTEM, prompt, LostDealInsights, user=user, action="lost_deal")
     rep = save_report(db, user, "lost_deals", f"{days}d:{_scope(user)}", result.model_dump(mode="json"), model)
     return report_out(rep)
 
@@ -250,7 +250,7 @@ def daily_summary(db: DB, user: CurrentUser, day: date | None = Query(None, alia
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "No activity on this day to summarise.")
     payload = {k: v for k, v in data.items() if k != "org"}
     prompt = f"<data>\n{json.dumps(payload, default=str)}\n</data>\n\nReturn the daily summary JSON."
-    result, model = run_ai(DAILY_SYSTEM, prompt, DailySummary)
+    result, model = run_ai(DAILY_SYSTEM, prompt, DailySummary, user=user, action="daily_report")
     if data["scope"] != "team":
         result.shoutout = None
     rep = save_report(db, user, "daily", f"{data['date']}:{data['scope']}", result.model_dump(mode="json"), model)

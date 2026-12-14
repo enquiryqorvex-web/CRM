@@ -73,6 +73,8 @@ class WaConversation(Base):
     flow_id: Mapped[int | None] = mapped_column(ForeignKey("wa_flows.id", ondelete="SET NULL"))
     flow_node: Mapped[str | None] = mapped_column(String(40))
     flow_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    # True when a template button started that flow: it then runs to the end even if the flow is in standby
+    flow_by_button: Mapped[bool | None] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
     lead = relationship("Lead")
@@ -96,6 +98,13 @@ class WaMessage(Base):
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     campaign_id: Mapped[int | None] = mapped_column(ForeignKey("wa_campaigns.id", ondelete="SET NULL"), index=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
+    # Incoming media (Meta media id + MIME type); the file itself is downloaded on demand.
+    media_id: Mapped[str | None] = mapped_column(String(80))
+    media_mime: Mapped[str | None] = mapped_column(String(80))
+    # Voice Note Intelligence result for an incoming audio message (see app/whatsapp/voice.py):
+    # {status: processing|done|failed, error, file, transcript, duration, engine, summary, language, intent,
+    #  interest, sentiment, captured: [{field, label, value}], applied: [labels], next_step, suggested_reply, model}
+    voice: Mapped[dict | None] = mapped_column(JSON)
 
     user = relationship("User")
 
@@ -114,7 +123,9 @@ class WaTemplate(Base):
     header: Mapped[str | None] = mapped_column(String(60))
     body: Mapped[str] = mapped_column(Text)
     footer: Mapped[str | None] = mapped_column(String(60))
-    buttons: Mapped[list[dict]] = mapped_column(JSON, default=list)  # [{type: QUICK_REPLY|URL|PHONE_NUMBER, text, url?, phone?}]
+    # [{type: QUICK_REPLY|URL|PHONE_NUMBER|FLOW|OTP, text, url?, phone?}]. A QUICK_REPLY may also carry a CRM-only
+    # action for when the customer taps it: {action: "flow", start_flow: <WaFlow id>} or {action: "ai"}. Meta never sees these.
+    buttons: Mapped[list[dict]] = mapped_column(JSON, default=list)
     examples: Mapped[list[str]] = mapped_column(JSON, default=list)  # sample values for {{1}}, {{2}}… (Meta needs them)
     status: Mapped[str] = mapped_column(String(20), default="PENDING")  # PENDING | APPROVED | REJECTED | PAUSED | DISABLED
     meta_id: Mapped[str | None] = mapped_column(String(40))

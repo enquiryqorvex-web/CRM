@@ -85,6 +85,7 @@ class GeminiProvider:
         except Exception as e:  # network / timeout
             raise AIError("Could not reach Gemini (network or timeout). Check your internet and retry.", busy=True) from e
 
+        _meter(model, resp)
         text = resp.text if resp.candidates else None
         if not text:
             reason = None
@@ -165,6 +166,7 @@ class GeminiProvider:
                 except Exception:  # 5xx, network, timeout
                     last = AIError("Gemini is busy or timed out on this recording. Please retry.", busy=True)
                 else:
+                    _meter(model, resp)
                     self.model = model
                     cand = resp.candidates[0] if resp.candidates else None
                     if cand is not None and str(cand.finish_reason or "").endswith("MAX_TOKENS"):
@@ -196,6 +198,7 @@ class GeminiProvider:
                 resp = self._client.models.generate_content(
                     model=model, contents=[types.Part.from_bytes(data=data, mime_type=mime_type), instructions], config=config
                 )
+                _meter(model, resp)
                 self.model = model
                 return (resp.text or "").strip() if resp.candidates else ""
             except errors.ClientError as e:
@@ -211,6 +214,16 @@ class GeminiProvider:
             log.warning("Gemini model %s could not transcribe (%s); trying next model", model, last.message)
         assert last is not None
         raise AIError("Live transcription is busy (Gemini free-tier limit). It will resume in a few seconds.", busy=True) from last
+
+
+def _meter(model: str, resp) -> None:
+    """Report the tokens of a successful Gemini response to AI billing (cost per company)."""
+    try:
+        from app.ai import billing
+
+        billing.record(model, getattr(resp, "usage_metadata", None))
+    except Exception:  # metering must never break an AI feature
+        log.exception("AI usage metering failed")
 
 
 class _SchemaRejected(Exception):

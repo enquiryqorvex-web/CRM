@@ -26,15 +26,38 @@ from app.monitoring import hr_loop
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 
 
+def _ensure_initial_owner(log: logging.Logger) -> None:
+    s = get_settings()
+    email = s.initial_owner_email.strip().lower()
+    if not email or not s.initial_owner_password:
+        return
+    from sqlalchemy import func, select
+
+    from app.core.database import SessionLocal
+    from app.core.security import hash_password
+    from app.models import PlatformOwner
+
+    with SessionLocal() as db:
+        if db.scalar(select(PlatformOwner.id).where(func.lower(PlatformOwner.email) == email)):
+            return
+        db.add(PlatformOwner(email=email, name=s.initial_owner_name.strip() or "Qorvex Owner", password_hash=hash_password(s.initial_owner_password), is_active=True))
+        db.commit()
+        log.info("Created initial platform owner: %s", email)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    log = logging.getLogger("qorvex")
+    log.info("Initializing database...")
     # Dev convenience. Production schema changes go through Alembic migrations (Phase 6).
     Base.metadata.create_all(engine)
     if added := add_missing_columns():
-        logging.getLogger("qorvex").warning("Database upgraded, added columns: %s", ", ".join(added))
+        log.warning("Database upgraded, added columns: %s", ", ".join(added))
     Path(get_settings().upload_dir).mkdir(parents=True, exist_ok=True)
     if n := recover_interrupted():
-        logging.getLogger("qorvex").warning("Marked %d interrupted call analyses as failed", n)
+        log.warning("Marked %d interrupted call analyses as failed", n)
+    _ensure_initial_owner(log)
+    log.info("Database ready; starting background workers")
     # Background senders for scheduled / running WhatsApp campaigns and email broadcasts.
     import threading
 
@@ -60,6 +83,7 @@ app = FastAPI(title=settings.app_name, version="0.2.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
+    allow_origin_regex=settings.cors_origin_regex or None,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -69,6 +93,11 @@ for r in (auth.router, leads.router, tasks.router, insights.router, calls.router
     app.include_router(r)
 
 
-@app.get("/api/health")
+@app.api_route("/", methods=["GET", "HEAD"])
+def root():
+    return {"status": "ok", "service": settings.app_name}
+
+
+@app.api_route("/api/health", methods=["GET", "HEAD"])
 def health():
     return {"status": "ok"}

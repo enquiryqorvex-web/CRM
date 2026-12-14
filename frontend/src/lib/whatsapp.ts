@@ -57,6 +57,28 @@ export interface WaMessage {
   sender: "customer" | "user" | "assistant" | "campaign" | "api" | "flow";
   user_name: string | null;
   created_at: string;
+  voice: WaVoice | null;
+  has_audio: boolean;
+}
+
+/** Voice Note Intelligence result on an incoming voice note. */
+export interface WaVoice {
+  status: "processing" | "done" | "failed";
+  error?: string | null;
+  transcript?: string;
+  duration?: number;
+  engine?: string;
+  summary?: string;
+  language?: string;
+  intent?: string;
+  interest?: "hot" | "warm" | "cold" | "unknown";
+  sentiment?: "positive" | "neutral" | "concerned" | "upset";
+  captured?: { field: string; label: string; value: string }[];
+  applied?: string[];
+  next_step?: string;
+  suggested_reply?: string;
+  needs_human?: boolean;
+  reason?: string;
 }
 
 export type InboxFilter = "all" | "unread" | "needs_human" | "mine" | "unassigned" | "closed";
@@ -93,7 +115,11 @@ export interface WaButton {
   /** FLOW: the Flow's ID from WhatsApp Manager, and the first screen to open */
   flow_id?: string;
   navigate_screen?: string;
+  /** QUICK_REPLY only, CRM-side: when tapped, start a Flow Templates chatbot flow, or let the AI assistant reply */
+  action?: WaButtonAction | null;
+  start_flow?: number | null;
 }
+export type WaButtonAction = "flow" | "ai";
 export type WaCategory = "MARKETING" | "UTILITY" | "AUTHENTICATION";
 export type WaTemplateStatus = "PENDING" | "APPROVED" | "REJECTED" | "PAUSED" | "DISABLED";
 export interface WaTemplate {
@@ -368,6 +394,32 @@ export function useWaSimulate() {
   });
 }
 
+export function useWaSimulateVoice() {
+  const inv = useInvalidateWa();
+  return useMutation({
+    mutationFn: async (body: { phone: string; name?: string; file: Blob; filename: string }) => {
+      const fd = new FormData();
+      fd.append("phone", body.phone);
+      if (body.name) fd.append("name", body.name);
+      fd.append("file", body.file, body.filename);
+      return (await api.post<WaConversation>("/api/whatsapp/simulate/voice", fd)).data;
+    },
+    onSuccess: () => inv(),
+  });
+}
+export function useWaVoiceRetry() {
+  const inv = useInvalidateWa();
+  return useMutation({
+    mutationFn: async (msgId: number) => (await api.post<WaMessage>(`/api/whatsapp/messages/${msgId}/voice`)).data,
+    onSuccess: () => inv(),
+  });
+}
+/** The voice note audio as an object URL (needs the auth header, so it can't be a plain <audio src>). */
+export async function fetchWaVoiceAudio(msgId: number): Promise<string> {
+  const r = await api.get<Blob>(`/api/whatsapp/messages/${msgId}/audio`, { responseType: "blob" });
+  return URL.createObjectURL(r.data);
+}
+
 export function useWaAssistant() {
   return useQuery({ queryKey: K.assistant, queryFn: async () => (await api.get<WaAssistantCfg>("/api/whatsapp/assistant")).data });
 }
@@ -405,6 +457,15 @@ export function useSyncWaTemplates() {
   return useMutation({
     mutationFn: async () => (await api.post<WaTemplate[]>("/api/whatsapp/templates/sync")).data,
     onSuccess: (d) => qc.setQueryData(K.templates, d),
+  });
+}
+/** What each quick reply button does when tapped. CRM-only, so approved templates change instantly. */
+export function useSetWaTemplateActions() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, buttons }: { id: number; buttons: { action: WaButtonAction | null; start_flow: number | null }[] }) =>
+      (await api.put<WaTemplate>(`/api/whatsapp/templates/${id}/actions`, { buttons })).data,
+    onSuccess: (t) => qc.setQueryData<WaTemplate[]>(K.templates, (old) => old?.map((x) => (x.id === t.id ? t : x))),
   });
 }
 export function useDeleteWaTemplate() {

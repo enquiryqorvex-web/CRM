@@ -27,6 +27,7 @@ from app.wa_models import WaAccount, WaConversation  # noqa: E402
 from app.whatsapp import ai as wai  # noqa: E402
 from app.whatsapp import service as svc  # noqa: E402
 from app.whatsapp import crypto as svc_crypto  # noqa: E402
+from app.whatsapp import voice as wvoice  # noqa: E402
 
 
 def ok(cond, msg):
@@ -46,6 +47,11 @@ class FakeLLM:
 
     def generate_structured(self, *, system, prompt, schema):
         llm_calls.append({"system": system, "prompt": prompt})
+        if schema is wvoice.VoiceInsight:
+            return schema.model_validate({"summary": "Wants a 3 BHK in Velachery, budget 80 L.", "language": "Tanglish", "intent": "Flat enquiry",
+                                          "interest": "hot", "sentiment": "positive", "next_step": "Call and share 3 BHK options",
+                                          "captured": [{"field": "budget", "value": "80 L"}, {"field": "city", "value": "Velachery"}, {"field": "bhk", "value": "3 BHK"}],
+                                          "suggested_reply": "Vanakkam sir! 3 BHK Velachery options share panren.", "needs_human": False})
         if schema is wai.ChatExtraction:
             return schema.model_validate({"name": "Ravi Kumar", "email": "ravi@x.in", "budget": "60 L", "requirement": "Villa",
                                           "summary": "Wants a villa near ECR.", "custom": [{"field": "property_type", "value": "Villa"}]})
@@ -53,6 +59,16 @@ class FakeLLM:
 
 
 svc.get_llm = lambda: FakeLLM()
+wvoice.get_llm = lambda: FakeLLM()
+stt_calls: list[str] = []
+
+
+def fake_transcribe(path):
+    stt_calls.append(open(path, "rb").read().decode())
+    return "Vanakkam sir, enaku 3 BHK venum, Velachery la, budget 80 lakh varaikum", 9, "fake-stt"
+
+
+wvoice.transcribe = fake_transcribe
 import app.ai.service as ai_service  # noqa: E402
 
 ai_service.get_llm = lambda: FakeLLM()  # run_ai (extraction) path
@@ -71,6 +87,10 @@ def fake_request(method, url, headers=None, timeout=None, json=None, params=None
         return httpx.Response(200, json={"data": [{"id": "999", "name": "welcome_offer", "language": "en", "status": "APPROVED", "category": "MARKETING",
                                                    "components": [{"type": "BODY", "text": "Hi {{1}}, welcome to Sky Homes!", "example": {"body_text": [["Ravi"]]}}]}]},
                               request=req)
+    if url.endswith("/MEDIA1") and method == "GET":
+        return httpx.Response(200, json={"url": "https://lookaside.fbsbx.com/whatsapp/media/abc", "mime_type": "audio/ogg; codecs=opus", "file_size": 9}, request=req)
+    if url.startswith("https://lookaside.fbsbx.com/"):
+        return httpx.Response(200, content=b"meta-ogg!", headers={"content-type": "audio/ogg"}, request=req)
     if "fields" in (params or {}):
         if "BADTOKEN" in headers.get("Authorization", ""):
             return httpx.Response(401, json={"error": {"code": 190, "message": "Invalid OAuth access token"}}, request=req)
@@ -126,6 +146,32 @@ with TestClient(app) as c:
     c.post("/api/whatsapp/simulate", headers=U, json={"phone": "9000000001", "name": "Kavi", "text": "I want to talk to manager"})
     inbox = c.get("/api/whatsapp/conversations?filter=needs_human", headers=U).json()
     ok(any(x["name"] == "Kavi" for x in inbox["items"]), "handoff keyword flags the chat for a human")
+
+    # ---------------------------------------------------------------- Voice Note Intelligence (test mode)
+    n_calls = len(llm_calls)
+    vc = c.post("/api/whatsapp/simulate/voice", headers=U, data={"phone": "9840066666", "name": "Mani"},
+                files={"file": ("note.ogg", b"fake-audio", "audio/ogg")}).json()
+    th = c.get(f"/api/whatsapp/conversations/{vc['id']}", headers=U).json()
+    vm = th["messages"][0]
+    v = vm["voice"]
+    ok(vm["type"] == "audio" and v["status"] == "done" and stt_calls[-1] == "fake-audio" and vm["has_audio"], "voice note stored and transcribed")
+    ok(vm["body"].startswith("[voice note] Vanakkam sir") and "file" not in v and v["duration"] == 9, "message body carries the transcript")
+    ok(v["summary"].startswith("Wants a 3 BHK") and v["interest"] == "hot" and v["suggested_reply"].startswith("Vanakkam"), "AI summary, interest, suggested reply")
+    ok([x["label"] for x in v["captured"]] == ["Budget", "City", "BHK"] and set(v["applied"]) == {"Budget", "City", "BHK"}, f"lead details captured + applied ({v['captured']})")
+    ok("3 BHK venum" in llm_calls[n_calls]["prompt"] and "2 and 3 BHK flats" in llm_calls[n_calls]["system"], "insight AI sees the transcript + business info")
+    ok("3 BHK venum" in llm_calls[-1]["prompt"] and [m["sender"] for m in th["messages"]] == ["customer", "assistant"], "assistant answered what was said in the voice note")
+    vlead = c.get(f"/api/leads/{vc['lead_id']}", headers=U).json()
+    ok(vlead["budget"] == "80 L" and vlead["custom_fields"].get("bhk") == "3 BHK" and "whatsapp-hot" in vlead["tags"], "lead filled from the voice note and tagged hot")
+    acts = c.get(f"/api/leads/{vc['lead_id']}/activities", headers=U).json()
+    ok(any("WhatsApp voice note (0:09)" in (x["content"] or "") for x in acts), "voice note logged on the lead timeline")
+    au = c.get(f"/api/whatsapp/messages/{vm['id']}/audio", headers=U)
+    ok(au.status_code == 200 and au.content == b"fake-audio" and au.headers["content-type"].startswith("audio/ogg"), "voice note plays back in the inbox")
+    ok(c.get(f"/api/whatsapp/messages/{vm['id']}/audio", headers=R).status_code == 404, "rep can't play someone else's voice note")
+    ok(c.post(f"/api/whatsapp/messages/{th['messages'][1]['id']}/voice", headers=U).status_code == 404, "retry only on voice notes")
+    r = c.post(f"/api/whatsapp/messages/{vm['id']}/voice", headers=U)
+    ok(r.status_code == 200 and c.get(f"/api/whatsapp/conversations/{vc['id']}", headers=U).json()["messages"][0]["voice"]["status"] == "done"
+       and len(c.get(f"/api/whatsapp/conversations/{vc['id']}", headers=U).json()["messages"]) == 2, "re-analyse works and never re-sends a reply")
+    ok(c.post("/api/whatsapp/simulate/voice", headers=U, data={"phone": "9840066666"}, files={"file": ("e.ogg", b"", "audio/ogg")}).status_code == 422, "empty audio refused")
 
     # 24-hour window
     with SessionLocal() as db:
@@ -279,6 +325,57 @@ with TestClient(app) as c:
     dup = c.post(f"/api/whatsapp/flows/{flow['id']}/duplicate", headers=U).json()
     ok(dup["status"] == "standby" and dup["name"].endswith("(copy)"), "flow duplicated as standby")
     ok(c.delete(f"/api/whatsapp/flows/{dup['id']}", headers=U).status_code == 204, "flow deleted")
+
+    # ---------------------------------------------------------------- template buttons: start a flow / AI reply
+    btn_body = {"name": "visit nudge", "category": "MARKETING", "body": "Hi {{1}}, new flats are open for booking.", "examples": ["Ravi"]}
+    r = c.post("/api/whatsapp/templates", headers=U, json=btn_body | {"buttons": [{"type": "URL", "text": "Site", "url": "https://x.in", "action": "ai"}]})
+    ok(r.status_code == 422 and "quick reply" in r.json()["detail"], "only quick reply buttons get tap actions")
+    r = c.post("/api/whatsapp/templates", headers=U, json=btn_body | {"buttons": [{"type": "QUICK_REPLY", "text": "Know more", "action": "flow"}]})
+    ok(r.status_code == 422 and "which flow" in r.json()["detail"], "a start-a-flow button needs its flow")
+    bt = c.post("/api/whatsapp/templates", headers=U, json=btn_body | {"buttons": [
+        {"type": "QUICK_REPLY", "text": "Know more", "action": "flow", "start_flow": flow["id"]},
+        {"type": "QUICK_REPLY", "text": "Talk to AI", "action": "ai", "start_flow": flow["id"]},
+        {"type": "QUICK_REPLY", "text": "Not now"}]}).json()
+    ok(bt["buttons"] == [{"type": "QUICK_REPLY", "text": "Know more", "action": "flow", "start_flow": flow["id"]},
+                         {"type": "QUICK_REPLY", "text": "Talk to AI", "action": "ai"}, {"type": "QUICK_REPLY", "text": "Not now"}],
+       f"button actions saved ({bt['buttons']})")
+    from app.whatsapp.meta import template_payload as _tp
+    from app.wa_models import WaTemplate as _WT
+    with SessionLocal() as db:
+        meta_btns = next(x for x in _tp(db.get(_WT, bt["id"]))["components"] if x["type"] == "BUTTONS")["buttons"]
+    ok(meta_btns == [{"type": "QUICK_REPLY", "text": "Know more"}, {"type": "QUICK_REPLY", "text": "Talk to AI"}, {"type": "QUICK_REPLY", "text": "Not now"}],
+       "Meta only sees plain quick replies")
+
+    c.put("/api/whatsapp/assistant", headers=U, json={"assistant_enabled": False})
+    c.post("/api/whatsapp/simulate", headers=U, json={"phone": "9500033333", "name": "Siva", "text": "hi"})
+    sc = next(x for x in c.get("/api/whatsapp/conversations", headers=U).json()["items"] if x["name"] == "Siva")
+    c.post(f"/api/whatsapp/conversations/{sc['id']}/template", headers=U, json={"template_id": bt["id"], "params": ["Siva"]})
+    c.post("/api/whatsapp/simulate", headers=U, json={"phone": "9500033333", "text": "Know more"})
+    th = c.get(f"/api/whatsapp/conversations/{sc['id']}", headers=U).json()["messages"]
+    ok(th[-1]["sender"] == "flow" and "1. New enquiry" in th[-1]["body"], "tapping a start-a-flow button starts that flow, even in standby")
+    c.post("/api/whatsapp/simulate", headers=U, json={"phone": "9500033333", "text": "New enquiry"})
+    th = c.get(f"/api/whatsapp/conversations/{sc['id']}", headers=U).json()["messages"]
+    ok(th[-1]["sender"] == "flow" and th[-2]["body"] == "New enquiry", "the button-started flow carries on while in standby")
+
+    c.post(f"/api/whatsapp/conversations/{sc['id']}/template", headers=U, json={"template_id": bt["id"], "params": ["Siva"]})
+    n_llm = len(llm_calls)
+    c.post("/api/whatsapp/simulate", headers=U, json={"phone": "9500033333", "text": "talk to ai"})
+    th = c.get(f"/api/whatsapp/conversations/{sc['id']}", headers=U).json()
+    ok(len(llm_calls) == n_llm + 1 and th["messages"][-1]["sender"] == "assistant", "AI reply button: the assistant answers though it is switched off")
+    with SessionLocal() as db:
+        ok(db.get(WaConversation, sc["id"]).flow_id is None, "AI reply button takes the customer out of the flow")
+    n_msgs = len(th["messages"])
+    c.post("/api/whatsapp/simulate", headers=U, json={"phone": "9500033333", "text": "Not now"})
+    c.post("/api/whatsapp/simulate", headers=U, json={"phone": "9500033333", "text": "ok thanks"})
+    th = c.get(f"/api/whatsapp/conversations/{sc['id']}", headers=U).json()
+    ok(len(th["messages"]) == n_msgs + 2 and len(llm_calls) == n_llm + 1, "plain buttons and later messages get no bot reply while the assistant is off")
+
+    ta = c.put(f"/api/whatsapp/templates/{bt['id']}/actions", headers=U, json={"buttons": [{"action": "ai"}, {}, {"action": "flow", "start_flow": flow["id"]}]}).json()
+    ok([b.get("action") for b in ta["buttons"]] == ["ai", None, "flow"] and "start_flow" not in ta["buttons"][0] and ta["buttons"][2]["text"] == "Not now",
+       "button actions changed on a saved template")
+    ok(c.put(f"/api/whatsapp/templates/{bt['id']}/actions", headers=U, json={"buttons": [{}]}).status_code == 422, "actions need one entry per button")
+    ok(c.put(f"/api/whatsapp/templates/{bt['id']}/actions", headers=R, json={"buttons": [{}, {}, {}]}).status_code == 403, "reps can't change button actions")
+    c.put("/api/whatsapp/assistant", headers=U, json={"assistant_enabled": True})
     import json as _json
     js = _json.dumps({"name": "Pasted bot", "category": "Sales", "keywords": "offer, deal", "fallback": "Tap a button please",
                       "nodes": [{"key": "hello", "message": "Hi! Want our offer?", "options": [{"title": "Yes", "next_key": "ask"}, "No"]},
@@ -369,6 +466,16 @@ with TestClient(app) as c:
     hook({"entry": [{"changes": [{"value": {"metadata": {"phone_number_id": "1234567890"}, "statuses": [{"id": out_wamid, "status": "delivered"}, {"id": out_wamid, "status": "read"}, {"id": out_wamid, "status": "delivered"}]}}]}]})
     th = c.get(f"/api/whatsapp/conversations/{deepa['id']}", headers=U).json()
     ok(th["messages"][1]["status"] == "read", "delivery/read ticks update and never go backwards")
+
+    voice_in = {"entry": [{"changes": [{"value": {"metadata": {"phone_number_id": "1234567890"}, "contacts": [{"wa_id": "919876511111", "profile": {"name": "Selvi"}}],
+                "messages": [{"from": "919876511111", "id": "wamid.VOICE1", "timestamp": str(int(utcnow().timestamp())), "type": "audio",
+                              "audio": {"id": "MEDIA1", "mime_type": "audio/ogg; codecs=opus", "voice": True}}]}}]}]}
+    ok(hook(voice_in).status_code == 200, "live voice note webhook accepted")
+    selvi = next(x for x in c.get("/api/whatsapp/conversations", headers=U).json()["items"] if x["name"] == "Selvi")
+    th = c.get(f"/api/whatsapp/conversations/{selvi['id']}", headers=U).json()
+    ok(th["messages"][0]["voice"]["status"] == "done" and stt_calls[-1] == "meta-ogg!" and th["messages"][1]["sender"] == "assistant",
+       "live voice note downloaded from Meta, transcribed, then answered")
+    ok(c.get("/api/whatsapp/conversations?q=Velachery", headers=U).json()["items"] != [], "voice notes are searchable by what was said")
 
     r = c.post("/api/whatsapp/templates/sync", headers=U).json()
     ok(any(x["name"] == "welcome_offer" and x["status"] == "APPROVED" for x in r), "templates synced from Meta")
