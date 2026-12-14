@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Search, Sparkles, X } from "lucide-react";
+import { Search, ShieldCheck, X } from "lucide-react";
 import { CopilotBox } from "@/components/CopilotBox";
 import { Avatar, PageHeader, StagePill } from "@/components/ui";
 import type { Lead } from "@/lib/api";
@@ -60,7 +60,7 @@ export default function CopilotPage() {
         <CopilotBox key={lead?.id ?? 0} leadId={lead?.id ?? null} />
       </div>
       <p className="mt-4 flex items-center justify-center gap-1.5 text-xs text-stone-400">
-        <Sparkles className="size-3.5" /> Copilot never invents discounts or offers. Confirm facts like prices and loan approvals before promising them.
+        <ShieldCheck className="size-3.5" /> Copilot never invents discounts or offers. Confirm facts like prices and loan approvals before promising them.
       </p>
     </div>
   );

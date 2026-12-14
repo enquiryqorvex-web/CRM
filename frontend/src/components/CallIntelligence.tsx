@@ -6,6 +6,7 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  ClipboardCheck,
   ClipboardPaste,
   Copy,
   FileAudio,
@@ -17,7 +18,6 @@ import {
   RotateCcw,
   ShieldCheck,
   Smartphone,
-  Sparkles,
   Swords,
   Trash2,
   UploadCloud,
@@ -370,7 +370,7 @@ function Suggestions({ call, ins, lead }: { call: CallAnalysis; ins: CallInsight
   return (
     <div className="rounded-2xl border-2 border-brand-200 bg-white p-5">
       <p className="flex items-center gap-2 text-sm font-bold text-stone-900">
-        <Sparkles className="size-4 text-brand-600" /> AI captured from the call
+        <ClipboardCheck className="size-4 text-brand-600" /> AI captured from the call
       </p>
       <p className="mt-0.5 text-xs text-stone-500">
         Check each value, fix it if needed, untick anything wrong. Nothing is saved to the lead until you click Approve.

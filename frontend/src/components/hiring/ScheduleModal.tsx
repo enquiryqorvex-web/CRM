@@ -1,6 +1,6 @@
 /* Book or move an interview. Smart Slot Finder shows times when every interviewer and the candidate are free. */
 import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, CalendarClock, ChevronLeft, ChevronRight, Mail, MapPin, Sparkles, Video } from "lucide-react";
+import { AlertTriangle, CalendarCheck, CalendarClock, ChevronLeft, ChevronRight, Mail, MapPin, Video } from "lucide-react";
 import { toast } from "sonner";
 import { Avatar, Modal } from "@/components/ui";
 import { api, errorMessage } from "@/lib/api";
@@ -162,7 +162,7 @@ export function ScheduleModal({ appId, candidate, rounds, suggest, existing, onC
         {/* the time */}
         <div className="min-w-0">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <p className="flex items-center gap-1.5 text-sm font-bold text-stone-900"><Sparkles className="size-4 text-brand-600" /> Free times for everyone</p>
+            <p className="flex items-center gap-1.5 text-sm font-bold text-stone-900"><CalendarCheck className="size-4 text-brand-600" /> Free times for everyone</p>
             <div className="flex items-center gap-1">
               <button type="button" className="btn-ghost p-1.5" aria-label="Earlier days" onClick={() => shiftDays(-1)} disabled={!startDay}><ChevronLeft className="size-4" /></button>
               <button type="button" className="btn-ghost p-1.5" aria-label="Later days" onClick={() => shiftDays(1)}><ChevronRight className="size-4" /></button>

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ChevronDown, IndianRupee, Save, Sparkles, TrendingUp, Wallet } from "lucide-react";
+import { AlertTriangle, ChevronDown, Coins, IndianRupee, Percent, Save, TrendingUp, Wallet } from "lucide-react";
 import { toast } from "sonner";
 import { PageLoader, Spinner } from "@/components/ui";
 import { errorMessage } from "@/lib/api";
@@ -63,7 +63,7 @@ export default function OwnerAiSpend() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="flex items-center gap-2 text-xl font-extrabold text-stone-900">
-            <Sparkles className="size-5 text-brand-600" /> AI Spend
+            <Coins className="size-5 text-brand-600" /> AI Spend
           </h1>
           <p className="mt-0.5 text-sm text-stone-500">What companies pay you for AI, what Gemini costs you, and your profit.</p>
         </div>
@@ -100,7 +100,7 @@ export default function OwnerAiSpend() {
           hint={t && t.cost > 0 ? `${marginX(t.charged, t.cost)} of cost` : ""}
           tone={t ? (t.profit >= 0 ? "good" : "bad") : undefined}
         />
-        <Big icon={Sparkles} label="Margin" value={t && t.charged > 0 ? `${Math.round((t.profit / t.charged) * 100)}%` : "—"} hint="profit ÷ charged" />
+        <Big icon={Percent} label="Margin" value={t && t.charged > 0 ? `${Math.round((t.profit / t.charged) * 100)}%` : "—"} hint="profit ÷ charged" />
       </div>
 
       {s && s.daily.length > 0 && <Daily rows={s.daily} />}

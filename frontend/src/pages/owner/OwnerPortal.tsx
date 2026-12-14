@@ -5,7 +5,10 @@ import {
   Ban,
   Building2,
   CheckCircle2,
+  Coins,
+  Contact,
   KeyRound,
+  LifeBuoy,
   LogOut,
   Minus,
   Plus,
@@ -14,9 +17,6 @@ import {
   UserPlus,
   Users,
   Wallet,
-  Contact,
-  LifeBuoy,
-  Sparkles,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Logo } from "@/components/Logo";
@@ -104,7 +104,7 @@ export default function OwnerPortal() {
               onClick={() => setView(k)}
               className={cn("inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-semibold transition", view === k ? "bg-white text-stone-900 shadow-sm" : "text-stone-500 hover:text-stone-700")}
             >
-              {k === "tickets" ? <LifeBuoy className="size-4" /> : k === "ai" ? <Sparkles className="size-4" /> : <Building2 className="size-4" />} {label}
+              {k === "tickets" ? <LifeBuoy className="size-4" /> : k === "ai" ? <Coins className="size-4" /> : <Building2 className="size-4" />} {label}
               {n ? <span className="rounded-full bg-rose-500 px-1.5 text-[10px] font-bold text-white">{n}</span> : null}
             </button>
           ))}

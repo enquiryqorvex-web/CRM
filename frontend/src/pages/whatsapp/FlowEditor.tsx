@@ -4,10 +4,10 @@ import {
   ArrowLeft,
   Bot,
   Braces,
-  Copy,
   CircleHelp,
   CircleStop,
   ClipboardList,
+  Copy,
   Eye,
   FileText,
   GripVertical,
@@ -22,10 +22,10 @@ import {
   RotateCcw,
   Save,
   Send,
-  Sparkles,
   Trash2,
   TriangleAlert,
   Unlock,
+  Workflow,
   X,
   Zap,
   ZoomIn,
@@ -910,7 +910,7 @@ export default function FlowEditorPage() {
               <div className="flex flex-col gap-3 lg:flex-row lg:items-end">
                 <div className="min-w-0 flex-1">
                   <label className="flex items-center gap-1.5 text-sm font-bold text-stone-900" htmlFor="f-ai">
-                    <Sparkles className="size-4 text-brand-600" /> AI Flow Builder
+                    <Workflow className="size-4 text-brand-600" /> AI Flow Builder
                   </label>
                   <p className="mb-2 text-xs text-stone-600">Describe the flow in plain English. It loads into the canvas for you to review and edit.</p>
                   <textarea
@@ -924,7 +924,7 @@ export default function FlowEditorPage() {
                   />
                 </div>
                 <button className="btn-jade shrink-0" onClick={generate} disabled={gen.isPending}>
-                  {gen.isPending ? <Spinner className="size-4 text-white" /> : <Sparkles className="size-4" />} Generate with AI
+                  {gen.isPending ? <Spinner className="size-4 text-white" /> : <Bot className="size-4" />} Generate with AI
                 </button>
               </div>
             </div>

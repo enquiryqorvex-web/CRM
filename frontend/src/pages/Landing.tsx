@@ -5,6 +5,7 @@ import {
   ArrowRight,
   AudioLines,
   BarChart3,
+  BrainCircuit,
   Building2,
   CalendarCheck2,
   CheckCircle2,
@@ -12,13 +13,14 @@ import {
   Kanban,
   Languages,
   LayoutDashboard,
+  Lightbulb,
   Lock,
   Menu,
+  MessageSquareReply,
   PhoneCall,
   Radio,
   Search,
   ShieldCheck,
-  Sparkles,
   TrendingDown,
   Upload,
   UserCog,
@@ -64,7 +66,7 @@ const FEATURES = [
 const AI = [
   { icon: Radio, t: "Live Call Coach", d: "Listens during the call, shows a live transcript, and warns the moment a lead starts slipping, with what to say next." },
   { icon: AudioLines, t: "Call Intelligence", d: "Upload a recording or paste a transcript. Get summary, budget, timeline, objections, a call score and a WhatsApp follow-up draft." },
-  { icon: Sparkles, t: "Sales Copilot", d: "Type what the customer said and get three honest replies in Tanglish, Tamil, English or Hinglish." },
+  { icon: MessageSquareReply, t: "Sales Copilot", d: "Type what the customer said and get three honest replies in Tanglish, Tamil, English or Hinglish." },
   { icon: TrendingDown, t: "Lost Deal AI", d: "Why deals are lost by reason, stage, source and rep, with root causes, actions and a win-back list." },
 ];
 
@@ -140,7 +142,7 @@ function CoachPreview() {
       </div>
       <div className="mt-3 rounded-2xl border border-brand-400/30 bg-brand-500/10 p-4">
         <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-brand-300">
-          <Sparkles className="size-3.5" /> Say this now
+          <Lightbulb className="size-3.5" /> Say this now
         </p>
         <p className="mt-1.5 font-semibold text-white">"Kandippa sir, unga wife kooda pesittu sollunga. Price breakup ippove WhatsApp la anupparen."</p>
         <p className="mt-1 text-xs text-stone-400">Of course, sir, decide with your wife. I'll send the price breakup on WhatsApp now.</p>
@@ -233,7 +235,7 @@ export default function Landing() {
         <div className="relative mx-auto grid max-w-7xl items-center gap-6 px-4 pb-16 pt-10 sm:px-6 lg:grid-cols-[1fr_1.05fr] lg:gap-10 lg:px-8 lg:pb-24 lg:pt-16">
           <div className="max-w-xl">
             <span className="inline-flex animate-rise-3d items-center gap-2 rounded-full border border-white/15 bg-white/5 px-3 py-1 text-xs font-semibold text-stone-300 [animation-delay:150ms]">
-              <Sparkles className="size-3.5 text-brand-400" /> The AI Operating System for Human Sales Teams
+              <BrainCircuit className="size-3.5 text-brand-400" /> The AI Operating System for Human Sales Teams
             </span>
             <h1 className="mt-6 text-4xl font-extrabold leading-[1.05] tracking-tight sm:text-5xl xl:text-6xl">
               <span className="block animate-rise-3d [animation-delay:300ms]">Let humans sell.</span>

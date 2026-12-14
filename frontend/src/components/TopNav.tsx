@@ -1,9 +1,10 @@
 /* Desktop navigation across the top.
    Row 1: logo · the categories (centred) · you. Click a category to see its pages with a short hint each.
    Row 2: the pages of the category you're in, so moving between them is one click.
+   A category with a single page (Help) skips the menu and goes straight there.
    Everything is a little tactile: keys lift and sink, icons wiggle, menus flip open. */
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Link, NavLink } from "react-router";
+import { Link, NavLink, useNavigate } from "react-router";
 import { ChevronDown } from "lucide-react";
 import { cn } from "@/lib/format";
 import { LogoMark, Wordmark } from "./Logo";
@@ -120,14 +121,16 @@ function CategoryKey({
   testMode: boolean;
 }) {
   const wide = g.items.length > 4;
+  const nav = useNavigate();
+  const only = g.items.length === 1 ? g.items[0] : null;
   return (
     <div className="relative">
       <button
         type="button"
-        onClick={onToggle}
-        aria-expanded={isOpen}
-        aria-haspopup="true"
-        title={g.title}
+        onClick={only ? () => nav(only.to) : onToggle}
+        aria-expanded={only ? undefined : isOpen}
+        aria-haspopup={only ? undefined : "true"}
+        title={only ? only.label : g.title}
         className={cn(
           "key3d group flex items-center gap-2 rounded-xl py-1.5 pl-1.5 pr-1.5 text-sm font-semibold min-[1400px]:pr-2.5",
           isHere
@@ -145,11 +148,11 @@ function CategoryKey({
         </span>
         <span className="hidden min-[1400px]:inline">{g.label}</span>
         <Count n={count} />
-        <ChevronDown className={cn("hidden size-3.5 opacity-50 transition-transform duration-300 min-[1400px]:block", isOpen && "rotate-180 opacity-90")} />
+        {!only && <ChevronDown className={cn("hidden size-3.5 opacity-50 transition-transform duration-300 min-[1400px]:block", isOpen && "rotate-180 opacity-90")} />}
       </button>
       {isHere && <span className={cn("absolute -bottom-[9px] left-1/2 h-1 w-6 -translate-x-1/2 rounded-full blur-[1px]", g.tone.bar)} />}
 
-      {isOpen && (
+      {isOpen && !only && (
         <div
           role="menu"
           style={{ transformOrigin: alignRight ? "top right" : "top left" }}
@@ -194,7 +197,7 @@ function CategoryKey({
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className={cn("block text-sm font-semibold", active ? "text-white" : "text-stone-100")}>{i.label}</span>
-                    <span className="mt-0.5 block text-[11px] leading-snug text-stone-400">{i.hint}</span>
+                    <span className="mt-0.5 block truncate text-[11px] leading-snug text-stone-400" title={i.hint}>{i.hint}</span>
                   </span>
                   <Count n={badges[i.to]} className="mt-1" />
                 </NavLink>

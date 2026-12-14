@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useSearchParams } from "react-router";
-import { LifeBuoy, Plus, Search, Sparkle, Star } from "lucide-react";
+import { LifeBuoy, Lightbulb, Plus, Search, Star } from "lucide-react";
 import { Seg } from "@/components/hrui";
 import { NewTicketModal, TicketPanel, TicketRow } from "@/components/tickets";
 import { EmptyState, PageHeader, Spinner, StatTile } from "@/components/ui";
@@ -38,7 +38,7 @@ export default function Tickets() {
         subtitle={isManager ? "Problems and requests from your team. Qorvex support sees them too." : "Stuck on something, or need something new? Raise it here."}
         actions={
           <>
-            <button className="btn-outline" onClick={() => setNewType("request")}><Sparkle className="size-4" /> New request</button>
+            <button className="btn-outline" onClick={() => setNewType("request")}><Lightbulb className="size-4" /> New request</button>
             <button className="btn-primary" onClick={() => setNewType("support")}><Plus className="size-4" /> New ticket</button>
           </>
         }

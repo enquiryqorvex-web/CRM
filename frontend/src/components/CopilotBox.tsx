@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { Ban, Copy, HelpCircle, Loader2, MessageSquareQuote, Send, Sparkles, Target } from "lucide-react";
+import { Ban, Copy, HelpCircle, Loader2, MessageSquareQuote, MessageSquareReply, Send, Target } from "lucide-react";
 import { toast } from "sonner";
 import { errorMessage, type CopilotAnswer, type CopilotLanguage } from "@/lib/api";
 import { cn } from "@/lib/format";
@@ -173,7 +173,7 @@ export function CopilotBox({ leadId, compact = false }: { leadId?: number | null
           </p>
           {ready && (
             <button className="inline-flex items-center gap-1 text-xs font-semibold text-brand-700 hover:underline" onClick={() => submit(undefined, play.objection)}>
-              <Sparkles className="size-3.5" /> Get AI replies tailored to this lead
+              <MessageSquareReply className="size-3.5" /> Get AI replies tailored to this lead
             </button>
           )}
         </div>

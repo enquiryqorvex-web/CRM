@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
-import { Braces, Copy, FileJson, Pencil, Plus, Search, Sparkles, Trash2, Upload, Workflow } from "lucide-react";
+import { Braces, Copy, FileJson, LayoutTemplate, Pencil, Plus, Search, Trash2, Upload, Workflow } from "lucide-react";
 import { toast } from "sonner";
 import { EmptyState, Modal, PageHeader, PageLoader, Spinner } from "@/components/ui";
 import { WaModeBanner } from "@/components/whatsapp/WaBits";
@@ -120,7 +120,7 @@ function MasterCard({ m, canEdit }: { m: WaFlowMaster; canEdit: boolean }) {
     <div className="card flex min-w-0 flex-col p-4">
       <div className="flex items-start gap-2">
         <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-brand-50 text-brand-600">
-          <Sparkles className="size-4" />
+          <LayoutTemplate className="size-4" />
         </span>
         <div className="min-w-0 flex-1">
           <p className="truncate font-semibold text-stone-900">{m.name}</p>
@@ -294,7 +294,7 @@ export default function WaFlowsPage() {
       {masterRows.length > 0 && (
         <>
           <h2 className="mb-3 flex items-center gap-1.5 text-sm font-bold text-stone-800">
-            <Sparkles className="size-4 text-brand-600" /> Ready-made templates
+            <LayoutTemplate className="size-4 text-brand-600" /> Ready-made templates
           </h2>
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {masterRows.map((m) => (
