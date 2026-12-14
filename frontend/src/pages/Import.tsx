@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { Link } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowRight, CheckCircle2, Copy, Download, FileSpreadsheet, Sparkles, UploadCloud, XCircle } from "lucide-react";
+import { AlertTriangle, ArrowRight, CheckCircle2, Columns3, Copy, Download, FileSpreadsheet, UploadCloud, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader, Spinner } from "@/components/ui";
 import { api, downloadLeadTemplate, errorMessage, type ImportResult } from "@/lib/api";
@@ -133,7 +133,7 @@ export default function ImportPage() {
         </button>
 
         <div className="flex gap-3 rounded-xl bg-brand-50/60 p-4 text-sm text-brand-900/80">
-          <Sparkles className="mt-0.5 size-4 shrink-0 text-brand-600" />
+          <Columns3 className="mt-0.5 size-4 shrink-0 text-brand-600" />
           <p>
             Column names like <b>Customer Name</b>, <b>Mobile No</b>, <b>Location</b> or <b>Remarks</b> are recognised automatically. Numbers are converted to{" "}
             <b>+91</b> format, and duplicates already in your CRM are skipped. Any other column (Course, Property Type, Vehicle Model…) is

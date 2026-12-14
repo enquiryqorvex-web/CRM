@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
-import { ArrowRight, CheckCircle2, ClipboardCopy, Download, FileText, Phone, Sparkles, UploadCloud, UserPlus, Users } from "lucide-react";
+import { ArrowRight, CheckCircle2, ClipboardCopy, Download, FileText, Phone, ScanText, UploadCloud, UserPlus, Users } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader, Spinner } from "@/components/ui";
 import { WaModeBanner } from "@/components/whatsapp/WaBits";
@@ -345,7 +345,7 @@ export default function WaToolsPage() {
 
         <div className="card flex flex-col p-5">
           <h3 className="flex items-center gap-2 text-sm font-bold text-stone-900">
-            <Sparkles className="size-4 text-brand-600" /> AI extract from a chat
+            <ScanText className="size-4 text-brand-600" /> AI extract from a chat
           </h3>
           <p className="mt-1 flex-1 text-sm text-stone-500">
             Open any chat in the Inbox and click <b>Extract with AI</b> in the right panel. AI reads the conversation and fills name, city, requirement, budget and your own lead fields,

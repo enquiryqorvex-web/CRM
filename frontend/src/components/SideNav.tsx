@@ -1,24 +1,26 @@
 /* Main navigation: a dock of categories on the left, and the chosen category's pages beside it.
    Every page in the app sits in exactly one category, with a plain-language name and a one-line hint. */
 import { useEffect, useMemo, useState } from "react";
-import { NavLink, useLocation } from "react-router";
+import { NavLink, useLocation, useNavigate } from "react-router";
 import {
+  ArchiveRestore,
   BarChart3,
   BellRing,
   Bot,
   Briefcase,
+  BriefcaseBusiness,
   Building2,
   CalendarCheck2,
   CalendarDays,
   ClipboardList,
   Clock3,
   Contact,
+  CopyX,
   FileSignature,
   FileText,
   FlaskConical,
-  HeartPulse,
-  BriefcaseBusiness,
   Headset,
+  HeartPulse,
   Home,
   Inbox,
   Kanban,
@@ -35,16 +37,13 @@ import {
   Receipt,
   Settings,
   SlidersHorizontal,
-  Sparkles,
   Sun,
   TrendingDown,
+  TrendingUp,
   Users,
   UsersRound,
   Wand2,
   Workflow,
-  ArchiveRestore,
-  CopyX,
-  TrendingUp,
   Wrench,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
@@ -89,8 +88,8 @@ const GROUPS: Group[] = [
     items: [
       { to: "/", end: true, label: "My Day", hint: "Today's numbers and what needs you", icon: Sun },
       { to: "/daily-report", label: "Daily Report", hint: "What got done today, call by call", icon: ClipboardList },
-      { to: "/forecast", label: "Revenue Forecast", hint: "Expected revenue by month, from your open deals", icon: TrendingUp },
-      { to: "/simulator", label: "What-If Simulator", hint: "Try more leads or better conversion, see the revenue", icon: FlaskConical },
+      { to: "/forecast", label: "Revenue Forecast", hint: "Expected revenue from open deals", icon: TrendingUp },
+      { to: "/simulator", label: "What-If Simulator", hint: "Try changes, see the revenue", icon: FlaskConical },
     ],
   },
   {
@@ -100,12 +99,12 @@ const GROUPS: Group[] = [
       { to: "/leads", label: "Leads", hint: "Find, add and import leads", icon: Users, also: ["/import"] },
       { to: "/pipeline", label: "Deal Board", hint: "Drag deals from stage to stage", icon: Kanban },
       { to: "/followups", label: "Follow-ups", hint: "Every promise made to a customer", icon: CalendarCheck2 },
-      { to: "/silent-leads", label: "Silent Leads", hint: "Open leads nobody has touched in days", icon: BellRing },
-      { to: "/health", label: "Customer Health", hint: "Which customers are happy, slipping or at risk", icon: HeartPulse },
+      { to: "/silent-leads", label: "Silent Leads", hint: "Open leads nobody has touched", icon: BellRing },
+      { to: "/health", label: "Customer Health", hint: "Who's happy, slipping or at risk", icon: HeartPulse },
       { to: "/duplicates", label: "Duplicate Lock", hint: "Same customer can't be added twice", icon: CopyX },
       { to: "/research", label: "Lead Cleanup", hint: "Fix duplicates and missing details", icon: Wand2 },
-      { to: "/lost-deals", label: "Lost Deals", hint: "Why deals slip away, and what to change", icon: TrendingDown },
-      { to: "/settings/lead-fields", label: "Lead Fields", hint: "Extra details your business collects", icon: SlidersHorizontal, manager: true },
+      { to: "/lost-deals", label: "Lost Deals", hint: "Why deals slip, what to change", icon: TrendingDown },
+      { to: "/settings/lead-fields", label: "Lead Fields", hint: "Extra details your business needs", icon: SlidersHorizontal, manager: true },
     ],
   },
   {
@@ -113,9 +112,9 @@ const GROUPS: Group[] = [
     tone: { tile: "bg-brand-500/15 ring-brand-400/40", icon: "text-brand-300", bar: "bg-brand-400", dot: "bg-brand-500/15 text-brand-300", strip: "bg-linear-to-r from-brand-50 via-stone-100 to-paper border-stone-200", chip: "bg-brand-600 text-white", on: "text-ink-900 ring-brand-200 bg-white shadow-sm", hover: "hover:bg-white/70 hover:text-ink-900", face: "bg-linear-to-br from-brand-400 to-ink-800 text-white shadow-brand-600/50", edge: "shadow-[0_3px_0_var(--color-brand-300)]" },
     items: [
       { to: "/queue", label: "Next Calls", hint: "Who to call now, most urgent first", icon: ListChecks },
-      { to: "/phone-calls", label: "Call Review", hint: "Recorded calls; check what AI filled in", icon: PhoneIncoming },
+      { to: "/phone-calls", label: "Call Review", hint: "Check what AI filled in from calls", icon: PhoneIncoming },
       { to: "/calls", label: "Call Insights", hint: "Every analysed call and its score", icon: BarChart3 },
-      { to: "/copilot", label: "Objection Coach", hint: "Replies when a customer pushes back", icon: Sparkles },
+      { to: "/copilot", label: "Objection Coach", hint: "Replies when a customer pushes back", icon: MessagesSquare },
     ],
   },
   {
@@ -123,20 +122,20 @@ const GROUPS: Group[] = [
     tone: { tile: "bg-brand-500/15 ring-brand-400/40", icon: "text-brand-300", bar: "bg-brand-400", dot: "bg-brand-500/15 text-brand-300", strip: "bg-linear-to-r from-brand-50 via-stone-100 to-paper border-stone-200", chip: "bg-brand-600 text-white", on: "text-ink-900 ring-brand-200 bg-white shadow-sm", hover: "hover:bg-white/70 hover:text-ink-900", face: "bg-linear-to-br from-brand-400 to-ink-800 text-white shadow-brand-600/50", edge: "shadow-[0_3px_0_var(--color-brand-300)]" },
     items: [
       { to: "/whatsapp", end: true, label: "WhatsApp Inbox", hint: "Reply to customer chats", icon: Inbox },
-      { to: "/email", label: "Email", hint: "Emails and email broadcasts, from Gmail or your mailbox", icon: Mail },
+      { to: "/email", label: "Email", hint: "Gmail or SMTP mail and broadcasts", icon: Mail },
       { to: "/whatsapp/campaigns", label: "WhatsApp Broadcasts", hint: "One message to many numbers", icon: Megaphone, manager: true },
-      { to: "/whatsapp/templates", label: "Message Templates", hint: "Meta-approved messages to start chats", icon: FileText },
+      { to: "/whatsapp/templates", label: "Message Templates", hint: "Meta-approved chat openers", icon: FileText },
       { to: "/whatsapp/flows", label: "Chat Flows", hint: "Tap-to-answer conversations", icon: Workflow },
       { to: "/whatsapp/assistant", label: "Auto-Reply AI", hint: "Answers enquiries 24x7", icon: Bot },
-      { to: "/whatsapp/tools", label: "Contact Tools", hint: "Turn chats and number lists into leads", icon: Wrench },
+      { to: "/whatsapp/tools", label: "Contact Tools", hint: "Turn chats and lists into leads", icon: Wrench },
     ],
   },
   {
     key: "money", label: "Money", title: "Billing & Contracts", blurb: "Get paid and get it in writing", icon: Briefcase,
     tone: { tile: "bg-brand-500/15 ring-brand-400/40", icon: "text-brand-300", bar: "bg-brand-400", dot: "bg-brand-500/15 text-brand-300", strip: "bg-linear-to-r from-brand-50 via-stone-100 to-paper border-stone-200", chip: "bg-brand-600 text-white", on: "text-ink-900 ring-brand-200 bg-white shadow-sm", hover: "hover:bg-white/70 hover:text-ink-900", face: "bg-linear-to-br from-brand-400 to-ink-800 text-white shadow-brand-600/50", edge: "shadow-[0_3px_0_var(--color-brand-300)]" },
     items: [
-      { to: "/invoices", label: "Invoices", hint: "Bills, payments and what's still due", icon: Receipt },
-      { to: "/sla", label: "Agreements & SLA", hint: "E-signed agreements and response times", icon: FileSignature },
+      { to: "/invoices", label: "Invoices", hint: "Bills, payments and dues", icon: Receipt },
+      { to: "/sla", label: "Agreements & SLA", hint: "E-sign agreements, response times", icon: FileSignature },
     ],
   },
   {
@@ -146,7 +145,7 @@ const GROUPS: Group[] = [
       { to: "/team", label: "Team", hint: "Members, roles and performance", icon: UsersRound, manager: true },
       { to: "/departments", label: "Departments", hint: "Groups, heads and who's in them", icon: Building2, manager: true },
       { to: "/attendance", label: "Attendance", hint: "Check in, check out, late approvals", icon: Clock3 },
-      { to: "/hiring", label: "Hiring", hint: "Jobs, candidates, interviews and scorecards", icon: BriefcaseBusiness },
+      { to: "/hiring", label: "Hiring", hint: "Jobs, candidates and interviews", icon: BriefcaseBusiness },
       { to: "/leaves", label: "Leave", hint: "Leave, work from home, permissions", icon: CalendarDays },
       { to: "/monitoring", label: "Activity Monitor", hint: "Who's working right now", icon: MonitorDot, manager: true },
     ],
@@ -155,15 +154,15 @@ const GROUPS: Group[] = [
     key: "setup", label: "Setup", title: "Setup", blurb: "Connect Qorvex to your other tools", icon: Settings,
     tone: { tile: "bg-brand-500/15 ring-brand-400/40", icon: "text-brand-300", bar: "bg-brand-400", dot: "bg-brand-500/15 text-brand-300", strip: "bg-linear-to-r from-brand-50 via-stone-100 to-paper border-stone-200", chip: "bg-brand-600 text-white", on: "text-ink-900 ring-brand-200 bg-white shadow-sm", hover: "hover:bg-white/70 hover:text-ink-900", face: "bg-linear-to-br from-brand-400 to-ink-800 text-white shadow-brand-600/50", edge: "shadow-[0_3px_0_var(--color-brand-300)]" },
     items: [
-      { to: "/integrations", label: "Lead Sources", hint: "JustDial, IndiaMART, Meta, Sheets, Shopify", icon: Plug, manager: true },
-      { to: "/whatsapp/settings", label: "WhatsApp Setup", hint: "Your business number, webhook and API", icon: MessageCircle, manager: true },
+      { to: "/integrations", label: "Lead Sources", hint: "JustDial, IndiaMART, Meta & more", icon: Plug, manager: true },
+      { to: "/whatsapp/settings", label: "WhatsApp Setup", hint: "Business number, webhook and API", icon: MessageCircle, manager: true },
       { to: "/recovery", label: "Recovery Center", hint: "Restore deleted leads, undo changes", icon: ArchiveRestore, manager: true },
     ],
   },
   {
     key: "help", label: "Help", title: "Help", blurb: "Stuck? We're here", icon: Headset,
     tone: { tile: "bg-brand-500/15 ring-brand-400/40", icon: "text-brand-300", bar: "bg-brand-400", dot: "bg-brand-500/15 text-brand-300", strip: "bg-linear-to-r from-brand-50 via-stone-100 to-paper border-stone-200", chip: "bg-brand-600 text-white", on: "text-ink-900 ring-brand-200 bg-white shadow-sm", hover: "hover:bg-white/70 hover:text-ink-900", face: "bg-linear-to-br from-brand-400 to-ink-800 text-white shadow-brand-600/50", edge: "shadow-[0_3px_0_var(--color-brand-300)]" },
-    items: [{ to: "/tickets", label: "Support Desk", hint: "Report a problem or ask for something", icon: LifeBuoy }],
+    items: [{ to: "/tickets", label: "Support Desk", hint: "Report a problem or ask for help", icon: LifeBuoy }],
   },
 ];
 
@@ -232,6 +231,7 @@ export type NavItem = Item;
 export function SideNav({ onNavigate }: { onNavigate?: () => void }) {
   const { groups, current, badges, total, pathname, testMode } = useNavModel();
   const [openKey, setOpenKey] = useState(current.group?.key ?? groups[0].key);
+  const nav = useNavigate();
   // Moving to another page shows that page's category again.
   useEffect(() => {
     if (current.group) setOpenKey(current.group.key);
@@ -251,7 +251,13 @@ export function SideNav({ onNavigate }: { onNavigate?: () => void }) {
             <button
               key={g.key}
               type="button"
-              onClick={() => setOpenKey(g.key)}
+              onClick={() => {
+                // a category with one page (Help) opens that page directly
+                if (g.items.length === 1) {
+                  nav(g.items[0].to);
+                  onNavigate?.();
+                } else setOpenKey(g.key);
+              }}
               aria-pressed={active}
               aria-label={g.title}
               title={g.title}

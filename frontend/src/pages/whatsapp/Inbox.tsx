@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Link, useSearchParams } from "react-router";
-import { ArrowLeft, Ban, Bot, CheckCircle2, ChevronRight, Clock, FileText, FlaskConical, Lock, Megaphone, MessageCircle, Mic, PanelRightClose, PanelRightOpen, Pause, Play, Plug, RotateCcw, Search, Send, Sparkles, UserPlus, UserRound, Workflow, X } from "lucide-react";
+import { ArrowLeft, Ban, Bot, CheckCircle2, ChevronRight, Clock, FileText, FlaskConical, Lock, Megaphone, MessageCircle, Mic, PanelRightClose, PanelRightOpen, Pause, Play, Plug, RotateCcw, ScanText, Search, Send, UserPlus, UserRound, Workflow, X } from "lucide-react";
 import { toast } from "sonner";
 import { Avatar, Modal, Spinner, StagePill } from "@/components/ui";
 import { VoiceNoteBubble, VoiceRecorder } from "@/components/whatsapp/VoiceNote";
@@ -399,7 +399,7 @@ function ThreadHeader({ c, onBack, onPanel, panelOpen }: { c: WaConversation; on
           <span className="sr-only">Lead & AI extract</span>
         </button>
         <button className="btn-ghost px-2.5 lg:hidden" onClick={onPanel} title="Lead & AI extract">
-          <Sparkles className="size-4 text-brand-600" />
+          <ScanText className="size-4 text-brand-600" />
         </button>
       </div>
       <div className="flex flex-wrap items-center gap-2 border-t border-stone-50 px-3 py-2 sm:px-4">
@@ -791,13 +791,13 @@ function SidePanel({ c }: { c: WaConversation }) {
 
       <div className="rounded-xl border border-brand-100 bg-brand-50/40 p-3">
         <div className="flex items-center gap-2">
-          <Sparkles className="size-4 text-brand-600" />
+          <ScanText className="size-4 text-brand-600" />
           <p className="flex-1 text-sm font-bold text-stone-900">AI extract</p>
           {res && <span className={cn("rounded-full px-2 py-0.5 text-[10px] font-bold uppercase", INTEREST_TONE[res.interest])}>{res.interest}</span>}
         </div>
         <p className="mt-1 text-xs text-stone-500">Reads this chat and pulls out name, requirement, budget and your business fields for the lead.</p>
         <button className="btn-outline mt-3 w-full bg-white py-2" onClick={run} disabled={extract.isPending}>
-          {extract.isPending ? <Spinner className="size-4" /> : <Sparkles className="size-4 text-brand-600" />}
+          {extract.isPending ? <Spinner className="size-4" /> : <ScanText className="size-4 text-brand-600" />}
           {res ? "Read chat again" : "Extract details"}
         </button>
 

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Link } from "react-router";
-import { CheckCircle2, Headphones, Loader2, Maximize2, Mic, MicOff, Minimize2, Phone, PhoneOff, Sparkles, X } from "lucide-react";
+import { CheckCircle2, FileAudio, Headphones, Headset, Loader2, Maximize2, Mic, MicOff, Minimize2, Phone, PhoneOff, X } from "lucide-react";
 import { toast } from "sonner";
 import { LANGS, LiveCallCoach, type Lang } from "@/components/LiveCallCoach";
 import { Avatar } from "@/components/ui";
@@ -283,7 +283,7 @@ function CallScreen({ lead, provider, demo, onClose }: { lead: Lead; provider: s
                     <>
                       {result.call_analysis_id ? (
                         <p className="flex items-start gap-2 text-stone-700">
-                          <Sparkles className="mt-0.5 size-4 shrink-0 text-brand-600" />
+                          <FileAudio className="mt-0.5 size-4 shrink-0 text-brand-600" />
                           <span>
                             <b>Call saved.</b> AI is reading the recording and will fill in the lead. Check and approve it in the{" "}
                             <b>Call recordings</b> tab.
@@ -324,7 +324,7 @@ function CallScreen({ lead, provider, demo, onClose }: { lead: Lead; provider: s
               {state === "idle" ? (
                 <div className="grid h-full place-items-center rounded-2xl border border-dashed border-stone-200 p-8 text-center">
                   <div className="max-w-sm">
-                    <Sparkles className="mx-auto size-8 text-brand-500" />
+                    <Headset className="mx-auto size-8 text-brand-500" />
                     <p className="mt-3 font-bold text-stone-900">Live coach</p>
                     <p className="mt-1 text-sm text-stone-500">
                       Once the customer answers, you'll see what they say, a warning when the lead starts slipping, and what to say next.

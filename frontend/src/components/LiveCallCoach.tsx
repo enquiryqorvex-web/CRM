@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, CheckCircle2, Loader2, Mic, Radio, Save, ShieldAlert, Sparkles, Square, X, Zap } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Lightbulb, Loader2, MessageCircleQuestion, Mic, Radio, Save, ShieldAlert, Square, X, Zap } from "lucide-react";
 import { toast } from "sonner";
 import { api, errorMessage, type Lead } from "@/lib/api";
 import { PLAYBOOK, type PlaybookEntry } from "@/lib/playbook";
@@ -378,7 +378,7 @@ export function LiveCallCoach({ lead, compact = false, bare = false, call }: { l
           {coach && (
             <div className="rounded-2xl border border-brand-200 bg-brand-50/50 p-4">
               <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-brand-700">
-                <Sparkles className="size-3.5" /> Say this now
+                <Lightbulb className="size-3.5" /> Say this now
               </p>
               <p className="mt-1.5 text-base font-semibold leading-snug text-stone-900">{coach.say_now}</p>
               {lang !== "english" && <p className="mt-1 text-xs text-stone-500">{coach.say_now_english}</p>}
@@ -438,7 +438,7 @@ export function LiveCallCoach({ lead, compact = false, bare = false, call }: { l
           {warn && <p className="rounded-lg bg-stone-100 px-3 py-2 text-xs text-stone-600">{warn}</p>}
           {phase === "live" && (
             <button className="btn-outline w-full py-1.5 text-xs" disabled={coaching || lines.length === 0} onClick={() => runCoach(true)}>
-              <Sparkles className="size-3.5" /> Ask AI now
+              <MessageCircleQuestion className="size-3.5" /> Ask AI now
             </button>
           )}
         </div>

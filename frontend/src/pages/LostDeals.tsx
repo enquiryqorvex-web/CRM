@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router";
-import { Lightbulb, Loader2, RefreshCw, RotateCcw, Sparkles, Swords, Target, TrendingDown } from "lucide-react";
+import { Lightbulb, Loader2, RefreshCw, RotateCcw, Swords, Target, TrendingDown } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Avatar, EmptyState, PageHeader, PageLoader, StatTile } from "@/components/ui";
@@ -107,7 +107,7 @@ export default function LostDealsPage() {
             </div>
           </div>
           <button className="btn-jade" disabled={!ai.data?.llm.configured || gen.isPending || data.lost_count < 3} onClick={generate}>
-            {gen.isPending ? <Loader2 className="size-4 animate-spin" /> : ins ? <RefreshCw className="size-4" /> : <Sparkles className="size-4" />}
+            {gen.isPending ? <Loader2 className="size-4 animate-spin" /> : ins ? <RefreshCw className="size-4" /> : <Lightbulb className="size-4" />}
             {gen.isPending ? "Analysing…" : ins ? "Re-analyse" : "Analyse with AI"}
           </button>
         </div>

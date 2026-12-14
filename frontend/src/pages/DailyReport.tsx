@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AlertTriangle, CheckCircle2, Copy, Loader2, Printer, RefreshCw, Sparkles, Star, Target } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Copy, Loader2, Printer, RefreshCw, ScrollText, Star, Target } from "lucide-react";
 import { toast } from "sonner";
 import { Avatar, PageHeader, PageLoader, StatTile } from "@/components/ui";
 import { errorMessage, type DailyReport } from "@/lib/api";
@@ -129,14 +129,14 @@ export default function DailyReportPage() {
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 px-5 py-4">
           <div>
             <h3 className="flex items-center gap-2 text-sm font-bold text-stone-900">
-              <Sparkles className="size-4 text-brand-600" /> AI summary
+              <ScrollText className="size-4 text-brand-600" /> AI summary
             </h3>
             <p className="text-xs text-stone-500">
               {data.summary ? `Written ${relTime(data.summary.created_at)}. Numbers may have changed since.` : "A short read for the manager: what went well, what to fix, tomorrow's focus."}
             </p>
           </div>
           <button className="btn-jade print:hidden" disabled={!ai.data?.llm.configured || gen.isPending} onClick={generate}>
-            {gen.isPending ? <Loader2 className="size-4 animate-spin" /> : s ? <RefreshCw className="size-4" /> : <Sparkles className="size-4" />}
+            {gen.isPending ? <Loader2 className="size-4 animate-spin" /> : s ? <RefreshCw className="size-4" /> : <ScrollText className="size-4" />}
             {gen.isPending ? "Writing…" : s ? "Refresh" : "Write summary"}
           </button>
         </div>

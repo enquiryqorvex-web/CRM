@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
-import { AlarmClock, ArrowRight, CalendarClock, ExternalLink, PartyPopper, PhoneCall, SkipForward, Sparkles, Zap } from "lucide-react";
+import { AlarmClock, ArrowRight, CalendarClock, ExternalLink, FileAudio, MessageSquareReply, PartyPopper, PhoneCall, SkipForward, Zap } from "lucide-react";
 import { LeadContactBar } from "@/components/LeadContactBar";
 import { CopilotBox } from "@/components/CopilotBox";
 import { LiveCallCoach } from "@/components/LiveCallCoach";
@@ -198,7 +198,7 @@ export default function QueuePage() {
 
               <div className="card p-6">
                 <h3 className="mb-1 flex items-center gap-2 text-sm font-bold text-stone-900">
-                  <Sparkles className="size-4 text-brand-600" /> Sales Copilot
+                  <MessageSquareReply className="size-4 text-brand-600" /> Sales Copilot
                 </h3>
                 <p className="mb-4 text-xs text-stone-500">
                   {current.urgency === "new"
@@ -230,7 +230,7 @@ export default function QueuePage() {
                 to={`/leads/${current.lead.id}#ai`}
                 className="mb-5 flex items-center gap-2 rounded-xl bg-brand-50 px-3 py-2.5 text-xs font-semibold text-brand-800 transition hover:bg-brand-100"
               >
-                <Sparkles className="size-4 text-brand-600" /> Have the recording? Let AI fill this in
+                <FileAudio className="size-4 text-brand-600" /> Have the recording? Let AI fill this in
                 <ArrowRight className="ml-auto size-3.5" />
               </Link>
               <LogCallPanel

@@ -2,9 +2,11 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import {
   AlertTriangle,
-  Headphones,
   ArrowRight,
   CheckCircle2,
+  FileAudio,
+  Headphones,
+  Hourglass,
   Link2,
   Loader2,
   PhoneIncoming,
@@ -12,7 +14,6 @@ import {
   PhoneOutgoing,
   Play,
   Search,
-  Sparkles,
   Trash2,
   UserPlus,
 } from "lucide-react";
@@ -72,7 +73,7 @@ function ReviewTab() {
           <li key={c.id}>
             <Link to={`/leads/${c.lead_id}#ai`} className="flex flex-wrap items-center gap-4 px-5 py-4 transition hover:bg-stone-50">
               <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-brand-50">
-                {c.origin === "phone" ? <DirectionIcon d={c.direction} className="text-brand-700" /> : <Sparkles className="size-4 text-brand-700" />}
+                {c.origin === "phone" ? <DirectionIcon d={c.direction} className="text-brand-700" /> : <FileAudio className="size-4 text-brand-700" />}
               </span>
               <div className="min-w-0 flex-1">
                 <p className="font-semibold text-stone-800">{c.lead_name}</p>
@@ -461,7 +462,7 @@ export default function PhoneCallsPage() {
         subtitle="AI reads each recorded call and fills in the lead. You check it before it's saved."
       />
       <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-3">
-        <Stat label="Waiting for your review" value={s.to_review} tone={s.to_review ? "text-amber-700" : undefined} icon={<Sparkles className="size-3.5" />} />
+        <Stat label="Waiting for your review" value={s.to_review} tone={s.to_review ? "text-amber-700" : undefined} icon={<Hourglass className="size-3.5" />} />
         <Stat label="Calls with no lead" value={s.unmatched} tone={s.unmatched ? "text-amber-700" : undefined} icon={<AlertTriangle className="size-3.5" />} />
         <Stat label="Calls today" value={callsToday} icon={<PhoneOutgoing className="size-3.5" />} />
       </div>

@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Link, Navigate } from "react-router";
-import { ArrowRight, AudioLines, BrainCircuit, Building2, PhoneCall, ShieldCheck, Sparkles } from "lucide-react";
+import { ArrowRight, AudioLines, BrainCircuit, Building2, PhoneCall, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { Logo, LogoMark } from "@/components/Logo";
 import { PasswordInput, Spinner } from "@/components/ui";
@@ -44,7 +44,7 @@ export default function Login() {
         </Link>
         <div className="relative my-auto max-w-lg">
           <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-3 py-1 text-xs font-semibold text-stone-300">
-            <Sparkles className="size-3.5 text-brand-400" /> The AI Operating System for Human Sales Teams
+            <BrainCircuit className="size-3.5 text-brand-400" /> The AI Operating System for Human Sales Teams
           </span>
           <h1 className="mt-6 text-5xl font-extrabold leading-[1.05] tracking-tight">
             Let humans sell.

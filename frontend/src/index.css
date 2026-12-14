@@ -137,6 +137,63 @@
   }
   :focus-visible { @apply outline-2 outline-offset-2 outline-brand-500; }
   ::selection { @apply bg-brand-200; }
+
+  /* Dropdowns: soft rounded box with a jade chevron, everywhere. Classes on a select still win. */
+  select:not([multiple]):not([size]) {
+    appearance: none;
+    border-radius: 0.75rem;
+    cursor: pointer;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23009a71' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.75rem center;
+    background-size: 1rem;
+  }
+  select:disabled { cursor: not-allowed; opacity: 0.6; }
+}
+
+/* Room for the chevron. Outside the layers on purpose, so a select's own px-* class can't pull text under it. */
+select:not([multiple]):not([size]) { padding-inline-end: 2.25rem; }
+
+/* Where the browser allows it (Chrome/Edge 135+), the open list is ours too: a rounded card
+   with roomy, rounded rows. Other browsers keep their own list under the rounded box above. */
+@supports (appearance: base-select) {
+  select:not([multiple]):not([size]) {
+    appearance: base-select;
+    &::picker-icon { display: none; }
+    &::picker(select) {
+      appearance: base-select;
+      margin-top: 6px;
+      padding: 6px;
+      border: 1px solid rgb(231 229 228 / 0.9);
+      border-radius: 1rem;
+      background: #fff;
+      color: var(--color-stone-800);
+      box-shadow: var(--shadow-pop);
+      max-height: min(320px, 60vh);
+      opacity: 0;
+      transform: translateY(-4px) scale(0.98);
+      transition: opacity 0.16s ease, transform 0.16s ease, overlay 0.16s allow-discrete, display 0.16s allow-discrete;
+    }
+    &:open::picker(select) { opacity: 1; transform: none; }
+    & option {
+      padding: 0.5rem 0.75rem;
+      border-radius: 0.6rem;
+      font-size: 0.875rem;
+      font-weight: 500;
+      color: var(--color-stone-700);
+      cursor: pointer;
+      transition: background-color 0.12s ease, color 0.12s ease;
+    }
+    & option::checkmark { display: none; }
+    & option:hover, & option:focus-visible { background: var(--color-brand-50); color: var(--color-brand-800); outline: none; }
+    & option:checked { background: var(--color-brand-100); color: var(--color-brand-900); font-weight: 700; }
+    & option:disabled { color: var(--color-stone-400); background: none; cursor: not-allowed; }
+    & optgroup { font-size: 0.7rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; color: var(--color-stone-400); }
+  }
+}
+
+@starting-style {
+  select:open::picker(select) { opacity: 0; transform: translateY(-4px) scale(0.98); }
 }
 
 @utility card {

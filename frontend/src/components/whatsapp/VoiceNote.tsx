@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, CheckCircle2, Copy, CornerDownLeft, Flame, Mic, Pause, Play, RotateCcw, Sparkles, Square, Trash2, UserRound } from "lucide-react";
+import { AlertTriangle, AudioLines, CheckCircle2, Copy, CornerDownLeft, Flame, Mic, Pause, Play, RotateCcw, Square, Trash2, UserRound } from "lucide-react";
 import { toast } from "sonner";
 import { Spinner } from "@/components/ui";
 import { errorMessage } from "@/lib/api";
@@ -93,7 +93,7 @@ function Insight({ v, onUseReply }: { v: WaVoice; onUseReply?: (text: string) =>
   return (
     <div className="mt-2 rounded-lg border border-brand-100 bg-gradient-to-b from-brand-50/70 to-white p-2.5">
       <p className="flex items-center gap-1 text-[10.5px] font-bold uppercase tracking-wide text-brand-800">
-        <Sparkles className="size-3" /> Voice Intelligence
+        <AudioLines className="size-3" /> Voice Intelligence
       </p>
       {v.summary && <p className="mt-1 text-[13px] font-semibold leading-snug text-stone-900">{v.summary}</p>}
       <div className="mt-1.5 flex flex-wrap gap-1">
