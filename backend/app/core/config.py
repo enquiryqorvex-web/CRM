@@ -100,6 +100,18 @@ class Settings(BaseSettings):
     # Bulk campaigns: messages per second (Meta allows up to 80/s; stay well under it).
     wa_campaign_rate: float = 10
 
+    # ---------------- Google sign-in for sending email (Gmail / Google Workspace) ----------------
+    # OAuth client from Google Cloud Console (type: Web application). Redirect URI to register:
+    #   {PUBLIC_API_URL}/api/email/google/callback
+    # Scopes used: gmail.send (send only, never reads mail) + openid email profile.
+    google_client_id: str = ""
+    google_client_secret: str = ""
+
+    # ---------------- Email broadcasts ----------------
+    # Pace for bulk email: emails per minute, and a default daily cap per company (Gmail allows about
+    # 500/day on a free account and 2,000/day on Workspace).
+    email_broadcast_per_minute: int = 20
+
     # ---------------- Uploads ----------------
     upload_dir: str = str(BACKEND_DIR / "uploads")
     max_upload_mb: int = 60

@@ -145,13 +145,19 @@ with TestClient(app) as c:
     ok(c.post("/api/hr/leaves", headers=K, json={"leave_type": "comp_off", "start_date": str(mon + timedelta(days=3)), "end_date": str(mon + timedelta(days=3))}).status_code == 422, "no comp off without earning it")
     with SessionLocal() as db:  # worked a full Sunday
         sun = today - timedelta(days=today.weekday() + 1)
+        db.query(Attendance).filter_by(user_id=karthik, day=sun).delete()  # seed data may already have that day
         a = Attendance(org_id=1, user_id=karthik, day=sun, check_in_at=datetime.combine(sun, datetime.min.time(), IST) + timedelta(hours=10))
         db.add(a)
         db.commit()
     c.put("/api/hr/attendance/records", headers=M, json={"user_id": karthik, "day": str(sun), "status": "auto", "check_in": "10:00", "check_out": "19:00"})
     bal = c.get("/api/hr/leaves/balance", headers=K).json()
     ok(bal["comp_off"]["quota"] == 1 and bal["_meta"]["comp_off_earned"] == 1, f"full Sunday earns 1 comp off: {bal['comp_off']}")
-    ok(c.post("/api/hr/leaves", headers=K, json={"leave_type": "comp_off", "start_date": str(mon + timedelta(days=3)), "end_date": str(mon + timedelta(days=3))}).status_code == 201, "comp off can be used")
+    # comp off is counted per year, so use it in the year it was earned (late December runs would otherwise cross into January)
+    hols = {h["date"] for h in c.get("/api/hr/settings", headers=M).json().get("holidays", [])}
+    cday = next((d for d in (today + timedelta(days=i) for i in range(1, 12)) if d.year == sun.year and d.weekday() != 6 and str(d) not in hols),
+                mon + timedelta(days=3))
+    r = c.post("/api/hr/leaves", headers=K, json={"leave_type": "comp_off", "start_date": str(cday), "end_date": str(cday)})
+    ok(r.status_code == 201, f"comp off can be used {r.text}")
 
     save(leave_balance_enabled=False)
     bal = c.get("/api/hr/leaves/balance", headers=P).json()

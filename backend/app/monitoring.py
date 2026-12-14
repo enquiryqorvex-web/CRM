@@ -178,6 +178,7 @@ def auto_checkout_org(db: Session, org: Organization, now: datetime) -> int:
 
 from app.integrations.sync import tick as integrations_tick  # noqa: E402
 from app.sla.response import tick as sla_tick  # noqa: E402
+from app.health import tick as health_tick  # noqa: E402
 
 
 def run_tick_sync(participants_by_org: dict[int, dict | None], now: datetime | None = None) -> None:
@@ -191,6 +192,11 @@ def run_tick_sync(participants_by_org: dict[int, dict | None], now: datetime | N
                         sla_tick(db, org, now)
                 except Exception:
                     log.exception("SLA sweep failed for org %s", org.id)
+                try:
+                    with db.begin_nested():
+                        health_tick(db, org, now)
+                except Exception:
+                    log.exception("Health snapshot failed for org %s", org.id)
                 if org.id in participants_by_org:
                     verify_org(db, org, participants_by_org.get(org.id), now)
                 db.commit()

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import {
   Check,
+  History,
   ChevronRight,
   Clock,
   Mail,
@@ -33,6 +34,7 @@ import { EditLeadModal } from "@/components/EditLeadModal";
 import { TemperaturePill } from "@/components/Temperature";
 import { LeadInvoicesCard } from "@/components/invoices";
 import { LeadAgreementsCard, LeadSlaBanner } from "@/components/agreements";
+import { PassportCard } from "@/components/Health";
 
 const ACT_ICON = { call: Phone, note: StickyNote, whatsapp: MessageCircle, email: Mail, stage_change: RefreshCw, system: Clock };
 const ACT_TONE = {
@@ -225,11 +227,11 @@ export default function LeadDetailPage() {
   const overdue = !!l.next_followup_at && new Date(l.next_followup_at) < new Date();
 
   async function remove() {
-    if (!confirm(`Delete ${l.name}? This removes all activity history.`)) return;
+    if (!confirm(`Delete ${l.name}? It moves to the Recovery Center, where you can restore it.`)) return;
     try {
       await api.delete(`/api/leads/${l.id}`);
       qc.invalidateQueries();
-      toast.success("Lead deleted");
+      toast.success("Lead deleted. Restore it any time from the Recovery Center.");
       navigate("/leads");
     } catch (e) {
       toast.error(errorMessage(e));
@@ -293,6 +295,11 @@ export default function LeadDetailPage() {
             <button className="btn-outline px-3" onClick={() => setEditing(true)} title="Edit lead" aria-label="Edit lead">
               <Pencil className="size-4" />
             </button>
+            {isManager && (
+              <Link to={`/recovery?tab=history&lead=${l.id}`} className="btn-outline px-3" title="Change history" aria-label="Change history">
+                <History className="size-4" />
+              </Link>
+            )}
             {isManager && (
               <button className="btn-outline px-3 text-stone-500 hover:bg-rose-50 hover:text-rose-600" onClick={remove} title="Delete lead" aria-label="Delete lead">
                 <Trash2 className="size-4" />
@@ -411,6 +418,7 @@ export default function LeadDetailPage() {
               {l.requirement && <Detail label="Requirement" wide>{l.requirement}</Detail>}
             </dl>
           </div>
+          {l.stage !== "lost" && <PassportCard leadId={l.id} />}
           <div className="card p-5">
             <h3 className="mb-3 flex items-center justify-between text-sm font-bold text-stone-900">
               Business details

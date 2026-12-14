@@ -37,6 +37,7 @@ export function errorMessage(err: unknown, fallback = "Something went wrong"): s
   const e = err as AxiosError<{ detail?: unknown }>;
   const detail = e?.response?.data?.detail;
   if (typeof detail === "string") return detail;
+  if (detail && typeof detail === "object" && "message" in detail) return String((detail as { message: unknown }).message);
   if (Array.isArray(detail) && detail[0]?.msg) return String(detail[0].msg).replace(/^Value error, /, "");
   return fallback;
 }
@@ -95,6 +96,7 @@ export interface Lead {
   owner_id: number | null;
   owner_name: string | null;
   next_followup_at: string | null;
+  expected_close_on: string | null; // YYYY-MM-DD, for the revenue forecast
   last_contacted_at: string | null;
   created_at: string;
   updated_at: string;

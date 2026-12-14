@@ -15,9 +15,10 @@ export interface ExtraValues {
   budget: string;
   deal_value: string; // in lakhs
   owner_id: string;
+  expected_close_on: string; // YYYY-MM-DD
 }
 
-export const EMPTY_EXTRA: ExtraValues = { city: "", company: "", requirement: "", budget: "", deal_value: "", owner_id: "" };
+export const EMPTY_EXTRA: ExtraValues = { city: "", company: "", requirement: "", budget: "", deal_value: "", owner_id: "", expected_close_on: "" };
 
 /** Fields a form can edit (table-only columns like Score or Last contact are left out). */
 export function useFormFieldOptions(): FieldOption[] {
@@ -29,6 +30,7 @@ export function useFormFieldOptions(): FieldOption[] {
     { key: "requirement", label: "Requirement" },
     { key: "budget", label: "Budget" },
     { key: "deal_value", label: "Value (₹ Lakhs)" },
+    { key: "expected_close_on", label: "Expected close" },
     ...(isManager ? [{ key: "owner", label: "Owner" }] : []),
     ...defs.map((d) => ({ key: `cf:${d.key}`, label: d.label })),
   ];
@@ -75,6 +77,8 @@ export function ExtraFieldInputs({
             placeholder="68"
           />
         );
+      case "expected_close_on":
+        return <input id={id} type="date" className="input" value={values.expected_close_on} onChange={set("expected_close_on")} />;
       case "owner":
         return (
           <select id={id} className="input" value={values.owner_id} onChange={set("owner_id")}>

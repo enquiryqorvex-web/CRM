@@ -42,6 +42,7 @@ class SlaSettings(BaseModel):
     working_hours_only: bool = True
     email_alerts: bool = False  # email the owner's TL when a breach opens
     enabled_since: datetime | None = None  # leads created before this are never chased
+    silent_days: int = Field(5, ge=1, le=90)  # Silent Leads: open lead with no team activity for this many days
 
 
 def settings_for(org: Organization) -> dict:

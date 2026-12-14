@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { NavLink, useLocation } from "react-router";
 import {
   BarChart3,
+  BellRing,
   Bot,
   Briefcase,
   Building2,
@@ -14,6 +15,9 @@ import {
   Contact,
   FileSignature,
   FileText,
+  FlaskConical,
+  HeartPulse,
+  BriefcaseBusiness,
   Headset,
   Home,
   Inbox,
@@ -38,6 +42,9 @@ import {
   UsersRound,
   Wand2,
   Workflow,
+  ArchiveRestore,
+  CopyX,
+  TrendingUp,
   Wrench,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
@@ -47,6 +54,9 @@ import { useHRSummary } from "@/lib/hr";
 import { usePhoneSummary } from "@/lib/phone";
 import { useWaStats } from "@/lib/whatsapp";
 import { useTicketStats } from "@/lib/tickets";
+import { useSilentCount } from "@/lib/silent";
+import { useHiringSummary } from "@/lib/hiring";
+import { useDupStats } from "@/lib/duplicates";
 import { LogoMark, Wordmark } from "./Logo";
 
 type Icon = typeof Home;
@@ -79,6 +89,8 @@ const GROUPS: Group[] = [
     items: [
       { to: "/", end: true, label: "My Day", hint: "Today's numbers and what needs you", icon: Sun },
       { to: "/daily-report", label: "Daily Report", hint: "What got done today, call by call", icon: ClipboardList },
+      { to: "/forecast", label: "Revenue Forecast", hint: "Expected revenue by month, from your open deals", icon: TrendingUp },
+      { to: "/simulator", label: "What-If Simulator", hint: "Try more leads or better conversion, see the revenue", icon: FlaskConical },
     ],
   },
   {
@@ -88,6 +100,9 @@ const GROUPS: Group[] = [
       { to: "/leads", label: "Leads", hint: "Find, add and import leads", icon: Users, also: ["/import"] },
       { to: "/pipeline", label: "Deal Board", hint: "Drag deals from stage to stage", icon: Kanban },
       { to: "/followups", label: "Follow-ups", hint: "Every promise made to a customer", icon: CalendarCheck2 },
+      { to: "/silent-leads", label: "Silent Leads", hint: "Open leads nobody has touched in days", icon: BellRing },
+      { to: "/health", label: "Customer Health", hint: "Which customers are happy, slipping or at risk", icon: HeartPulse },
+      { to: "/duplicates", label: "Duplicate Lock", hint: "Same customer can't be added twice", icon: CopyX },
       { to: "/research", label: "Lead Cleanup", hint: "Fix duplicates and missing details", icon: Wand2 },
       { to: "/lost-deals", label: "Lost Deals", hint: "Why deals slip away, and what to change", icon: TrendingDown },
       { to: "/settings/lead-fields", label: "Lead Fields", hint: "Extra details your business collects", icon: SlidersHorizontal, manager: true },
@@ -108,8 +123,8 @@ const GROUPS: Group[] = [
     tone: { tile: "bg-brand-500/15 ring-brand-400/40", icon: "text-brand-300", bar: "bg-brand-400", dot: "bg-brand-500/15 text-brand-300", strip: "bg-linear-to-r from-brand-50 via-stone-100 to-paper border-stone-200", chip: "bg-brand-600 text-white", on: "text-ink-900 ring-brand-200 bg-white shadow-sm", hover: "hover:bg-white/70 hover:text-ink-900", face: "bg-linear-to-br from-brand-400 to-ink-800 text-white shadow-brand-600/50", edge: "shadow-[0_3px_0_var(--color-brand-300)]" },
     items: [
       { to: "/whatsapp", end: true, label: "WhatsApp Inbox", hint: "Reply to customer chats", icon: Inbox },
-      { to: "/email", label: "Email", hint: "Send emails with lead details filled in", icon: Mail },
-      { to: "/whatsapp/campaigns", label: "Broadcasts", hint: "One message to many numbers", icon: Megaphone, manager: true },
+      { to: "/email", label: "Email", hint: "Emails and email broadcasts, from Gmail or your mailbox", icon: Mail },
+      { to: "/whatsapp/campaigns", label: "WhatsApp Broadcasts", hint: "One message to many numbers", icon: Megaphone, manager: true },
       { to: "/whatsapp/templates", label: "Message Templates", hint: "Meta-approved messages to start chats", icon: FileText },
       { to: "/whatsapp/flows", label: "Chat Flows", hint: "Tap-to-answer conversations", icon: Workflow },
       { to: "/whatsapp/assistant", label: "Auto-Reply AI", hint: "Answers enquiries 24x7", icon: Bot },
@@ -131,6 +146,7 @@ const GROUPS: Group[] = [
       { to: "/team", label: "Team", hint: "Members, roles and performance", icon: UsersRound, manager: true },
       { to: "/departments", label: "Departments", hint: "Groups, heads and who's in them", icon: Building2, manager: true },
       { to: "/attendance", label: "Attendance", hint: "Check in, check out, late approvals", icon: Clock3 },
+      { to: "/hiring", label: "Hiring", hint: "Jobs, candidates, interviews and scorecards", icon: BriefcaseBusiness },
       { to: "/leaves", label: "Leave", hint: "Leave, work from home, permissions", icon: CalendarDays },
       { to: "/monitoring", label: "Activity Monitor", hint: "Who's working right now", icon: MonitorDot, manager: true },
     ],
@@ -141,6 +157,7 @@ const GROUPS: Group[] = [
     items: [
       { to: "/integrations", label: "Lead Sources", hint: "JustDial, IndiaMART, Meta, Sheets, Shopify", icon: Plug, manager: true },
       { to: "/whatsapp/settings", label: "WhatsApp Setup", hint: "Your business number, webhook and API", icon: MessageCircle, manager: true },
+      { to: "/recovery", label: "Recovery Center", hint: "Restore deleted leads, undo changes", icon: ArchiveRestore, manager: true },
     ],
   },
   {
@@ -184,6 +201,9 @@ export function useNavModel() {
   const wa = useWaStats();
   const phone = usePhoneSummary();
   const tickets = useTicketStats();
+  const silent = useSilentCount();
+  const hiring = useHiringSummary();
+  const dups = useDupStats(30, isManager);
 
   const badges: Record<string, number | undefined> = {
     "/queue": queue.data?.length,
@@ -192,6 +212,9 @@ export function useNavModel() {
     "/attendance": hr.data?.pending_late_checkins,
     "/leaves": isManager ? hr.data?.pending_approvals : undefined,
     "/tickets": tickets.data?.attention,
+    "/silent-leads": silent.data?.count,
+    "/hiring": hiring.data ? hiring.data.my_scorecards_due + hiring.data.calls_due : undefined,
+    "/duplicates": isManager ? dups.data?.pending : undefined,
   };
 
   const groups = useMemo(

@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
@@ -84,6 +84,7 @@ class LeadBase(BaseModel):
     temperature: Temperature | None = None
     tags: list[str] = []
     custom_fields: dict[str, str | None] = {}
+    expected_close_on: date | None = None
 
 
 class LeadCreate(LeadBase):
@@ -109,6 +110,7 @@ class LeadUpdate(BaseModel):
     stage: Stage | None = None
     lost_reason: str | None = None
     next_followup_at: datetime | None = None
+    expected_close_on: date | None = None
 
 
 class LeadOut(ORM):
@@ -131,6 +133,7 @@ class LeadOut(ORM):
     owner_id: int | None
     owner_name: str | None = None
     next_followup_at: datetime | None
+    expected_close_on: date | None = None
     last_contacted_at: datetime | None
     created_at: datetime
     updated_at: datetime
