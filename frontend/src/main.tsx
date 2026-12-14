@@ -17,9 +17,18 @@ const InvoicesPage = lazy(() => import("@/pages/Invoices"));
 const SlaPage = lazy(() => import("@/pages/Sla"));
 const IntegrationsPage = lazy(() => import("@/pages/Integrations"));
 const SignPage = lazy(() => import("@/pages/Sign"));
+const CareersPage = lazy(() => import("@/pages/Careers"));
+const BookInterviewPage = lazy(() => import("@/pages/BookInterview"));
 const Copilot = lazy(() => import("@/pages/Copilot"));
 const DailyReport = lazy(() => import("@/pages/DailyReport"));
 const LostDeals = lazy(() => import("@/pages/LostDeals"));
+const SilentLeads = lazy(() => import("@/pages/SilentLeads"));
+const SalesSimulator = lazy(() => import("@/pages/SalesSimulator"));
+const Recovery = lazy(() => import("@/pages/Recovery"));
+const Duplicates = lazy(() => import("@/pages/Duplicates"));
+const Forecast = lazy(() => import("@/pages/Forecast"));
+const Health = lazy(() => import("@/pages/Health"));
+const Hiring = lazy(() => import("@/pages/Hiring"));
 const Research = lazy(() => import("@/pages/Research"));
 const Dashboard = lazy(() => import("@/pages/Dashboard"));
 const Followups = lazy(() => import("@/pages/Followups"));
@@ -88,6 +97,8 @@ createRoot(document.getElementById("root")!).render(
             <Route path="/owner/login" element={<OwnerLogin />} />
             <Route path="/owner" element={<OwnerPortal />} />
             <Route path="/sign/:token" element={<SignPage />} />
+            <Route path="/careers/:key" element={<CareersPage />} />
+            <Route path="/book/:token" element={<BookInterviewPage />} />
             <Route
               element={
                 <RequireAuth>
@@ -111,6 +122,13 @@ createRoot(document.getElementById("root")!).render(
               <Route path="research" element={<Research />} />
               <Route path="copilot" element={<Copilot />} />
               <Route path="lost-deals" element={<LostDeals />} />
+              <Route path="silent-leads" element={<SilentLeads />} />
+              <Route path="simulator" element={<SalesSimulator />} />
+              <Route path="recovery" element={<Recovery />} />
+              <Route path="duplicates" element={<Duplicates />} />
+              <Route path="forecast" element={<Forecast />} />
+              <Route path="health" element={<Health />} />
+              <Route path="hiring" element={<Hiring />} />
               <Route path="daily-report" element={<DailyReport />} />
               <Route path="import" element={<Import />} />
               <Route path="team" element={<Team />} />

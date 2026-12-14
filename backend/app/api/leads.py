@@ -4,12 +4,16 @@ from datetime import datetime
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, UploadFile, status
+from fastapi.encoders import jsonable_encoder
+from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from app.audit import batch_of, soft_delete
 from app.core.database import utcnow
+from app.duplicates import find_matches, log_attempt
 from app.deps import DB, CurrentUser, get_lead_or_404, is_manager, scoped_leads
-from app.models import Activity, ActivityType, CallOutcome, Lead, Role, Stage, Task, User
+from app.models import Activity, ActivityType, CallOutcome, DuplicateAttempt, Lead, Role, Stage, Task, User
 from app.schemas import (
     ActivityCreate,
     ActivityOut,
@@ -160,19 +164,54 @@ def _clean_custom(values: dict | None) -> dict | None:
     return out or None
 
 
+class LeadCreateIn(LeadCreate):
+    override_reason: str | None = Field(None, max_length=300)  # managers: create even though it matches a lead
+
+
+def duplicate_error(attempt: DuplicateAttempt, matches: list[dict], user: User) -> HTTPException:
+    hard = [m for m in matches if m["hard"]]
+    what = " and ".join(sorted({f for m in hard for f in m["match"] if f in ("phone", "email")}))
+    owner = hard[0]["owner_name"] or "nobody yet"
+    return HTTPException(status.HTTP_409_CONFLICT, {
+        "code": "duplicate", "attempt_id": attempt.id, "can_override": is_manager(user), "matches": jsonable_encoder(matches),
+        "message": f"A lead with this {what} already exists ({hard[0]['name']}, owned by {owner})",
+    })
+
+
 @router.post("", response_model=LeadOut, status_code=201)
-def create_lead(body: LeadCreate, db: DB, user: CurrentUser):
+def create_lead(body: LeadCreateIn, db: DB, user: CurrentUser):
     phone = normalize_phone(body.phone) if body.phone else None
     if body.phone and not phone:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Invalid phone number")
-    if phone and db.scalar(select(Lead.id).where(Lead.org_id == user.org_id, Lead.phone == phone)):
-        raise HTTPException(status.HTTP_409_CONFLICT, "A lead with this phone number already exists")
+    matches = find_matches(db, user, name=body.name, phone=phone, email=body.email)
+    override = (getattr(body, "override_reason", None) or "").strip()  # other routes pass a plain LeadCreate
+    if any(m["hard"] for m in matches):
+        if not override:
+            payload = LeadCreate(**body.model_dump(exclude={"override_reason"})).model_dump(mode="json")
+            payload["owner_id"] = body.owner_id or (None if is_manager(user) else user.id)
+            a = log_attempt(db, user, user.org_id, source="manual", name=body.name, phone=phone, email=body.email, matches=matches, payload=payload)
+            db.commit()
+            raise duplicate_error(a, matches, user)
+        if not is_manager(user):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Only a manager can add a duplicate. Ask for approval instead.")
+    lead = _create(db, user, body, phone)
+    if override and any(m["hard"] for m in matches):
+        log_attempt(db, user, user.org_id, source="manual", name=body.name, phone=phone, email=body.email, matches=matches,
+                    status="overridden", note=override, lead_id=lead.id)
+        db.add(Activity(org_id=user.org_id, lead_id=lead.id, user_id=user.id, type=ActivityType.system,
+                        content=f"Added although it matches an existing lead. Reason: {override}"))
+    db.commit()
+    db.refresh(lead)
+    return lead_out(lead)
 
+
+def _create(db: Session, user: User, body: LeadCreate, phone: str | None) -> Lead:
+    """Make the lead (no duplicate check, no commit). Used by create_lead and duplicate approvals."""
     owner_id = _resolve_owner(db, user, body.owner_id) if body.owner_id else (None if is_manager(user) else user.id)
     lead = Lead(
         org_id=user.org_id,
         owner_id=owner_id,
-        **body.model_dump(exclude={"owner_id", "phone", "next_followup_at", "stage", "custom_fields"}),
+        **body.model_dump(exclude={"owner_id", "phone", "next_followup_at", "stage", "custom_fields", "override_reason"}),
         custom_fields=_clean_custom(body.custom_fields),
         phone=phone,
         stage=body.stage,
@@ -183,9 +222,8 @@ def create_lead(body: LeadCreate, db: DB, user: CurrentUser):
     if body.next_followup_at:
         _set_followup(db, lead, body.next_followup_at)
     lead.score = compute_score(lead)
-    db.commit()
-    db.refresh(lead)
-    return lead_out(lead)
+    db.flush()
+    return lead
 
 
 @router.get("/{lead_id}", response_model=LeadOut)
@@ -202,12 +240,15 @@ def update_lead(lead_id: int, body: LeadUpdate, db: DB, user: CurrentUser):
         phone = normalize_phone(data["phone"]) if data["phone"] else None
         if data["phone"] and not phone:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Invalid phone number")
-        dup = phone and db.scalar(
-            select(Lead.id).where(Lead.org_id == user.org_id, Lead.phone == phone, Lead.id != lead.id)
-        )
-        if dup:
-            raise HTTPException(status.HTTP_409_CONFLICT, "Another lead already has this phone number")
         data["phone"] = phone
+    if data.get("phone") or data.get("email"):
+        new_phone = data.get("phone") if data.get("phone") != lead.phone else None
+        new_email = data.get("email") if (data.get("email") or "").lower() != (lead.email or "").lower() else None
+        hard = [m for m in find_matches(db, user, name=None, phone=new_phone, email=new_email, exclude_id=lead.id) if m["hard"]]
+        if hard:
+            a = log_attempt(db, user, user.org_id, source="edit", name=lead.name, phone=new_phone, email=new_email, matches=hard, lead_id=lead.id)
+            db.commit()
+            raise duplicate_error(a, hard, user)
     if "custom_fields" in data:
         data["custom_fields"] = _clean_custom(data["custom_fields"])
     if "owner_id" in data:
@@ -233,11 +274,8 @@ def update_lead(lead_id: int, body: LeadUpdate, db: DB, user: CurrentUser):
     return lead_out(lead)
 
 
-@router.delete("/{lead_id}", status_code=204)
-def delete_lead(lead_id: int, db: DB, user: CurrentUser):
-    if not is_manager(user):
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only managers can delete leads")
-    lead = get_lead_or_404(db, user, lead_id)
+def hard_delete(db: Session, lead: Lead) -> None:
+    """Remove a lead for good (Recovery Center 'Delete forever'). Normal delete is soft: see delete_lead."""
     # Call analyses reference activities, so they go first (and take their audio files with them).
     from pathlib import Path
 
@@ -251,7 +289,65 @@ def delete_lead(lead_id: int, db: DB, user: CurrentUser):
     db.query(Activity).filter(Activity.lead_id == lead.id).delete()
     db.query(Task).filter(Task.lead_id == lead.id).delete()
     db.delete(lead)
+
+
+@router.delete("/{lead_id}", status_code=204)
+def delete_lead(lead_id: int, db: DB, user: CurrentUser):
+    """Moves the lead to the Recovery Center; it can be restored from there."""
+    if not is_manager(user):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only managers can delete leads")
+    soft_delete(db, get_lead_or_404(db, user, lead_id), user)
     db.commit()
+
+
+class BulkIn(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=1000)
+    action: Literal["assign", "stage", "tag", "delete"]
+    owner_id: int | None = None  # assign: None = unassign
+    stage: Stage | None = None
+    lost_reason: str | None = Field(None, max_length=200)
+    tag: str | None = Field(None, max_length=40)
+
+
+@router.post("/bulk")
+def bulk(body: BulkIn, db: DB, user: CurrentUser):
+    """One action on many leads, saved together so the Recovery Center can undo it in one go."""
+    leads = db.scalars(scoped_leads(user).where(Lead.id.in_(set(body.ids)))).all()
+    if not leads:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No matching leads")
+    if body.action == "delete":
+        if not is_manager(user):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Only managers can delete leads")
+        for lead in leads:
+            soft_delete(db, lead, user)
+    elif body.action == "assign":
+        if body.owner_id is None and not is_manager(user):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Only managers can unassign leads")
+        owner_id = _resolve_owner(db, user, body.owner_id)
+        for lead in leads:
+            lead.owner_id = owner_id
+            t = db.scalar(select(Task).where(Task.lead_id == lead.id, Task.done.is_(False), Task.title.like("Follow-up%")))
+            if t and owner_id:
+                t.assignee_id = owner_id
+    elif body.action == "stage":
+        if not body.stage:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Pick a stage")
+        for lead in leads:
+            _change_stage(db, lead, user, body.stage, body.lost_reason)
+            lead.score = compute_score(lead)
+    else:
+        tag = (body.tag or "").strip()
+        if not tag:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Type a tag")
+        for lead in leads:
+            if tag not in (lead.tags or []):
+                lead.tags = [*(lead.tags or []), tag]
+    for lead in leads:
+        lead.updated_at = utcnow()
+    db.flush()
+    batch = batch_of(db)
+    db.commit()
+    return {"count": len(leads), "batch": batch}
 
 
 # ---------------------------------------------------------------- activities
@@ -403,8 +499,18 @@ async def import_leads(
             )
         ) or [user.id]
 
-    existing_phones = set(db.scalars(select(Lead.phone).where(Lead.org_id == user.org_id, Lead.phone.is_not(None))))
-    existing_emails = {e.lower() for e in db.scalars(select(Lead.email).where(Lead.org_id == user.org_id, Lead.email.is_not(None)))}
+    # Duplicate Prevention Lock: phone / email already in the CRM (or earlier in this file) -> row skipped and logged.
+    names = dict(db.execute(select(User.id, User.name).where(User.org_id == user.org_id)).all())
+    existing_phones: dict[str, dict | None] = {}
+    existing_emails: dict[str, dict | None] = {}
+    for lid, lname, lphone, lemail, lowner in db.execute(
+        select(Lead.id, Lead.name, Lead.phone, Lead.email, Lead.owner_id).where(Lead.org_id == user.org_id, or_(Lead.phone.is_not(None), Lead.email.is_not(None))).order_by(Lead.id)
+    ):
+        info = {"id": lid, "name": lname, "owner_id": lowner, "owner_name": names.get(lowner) if lowner else None}
+        if lphone:
+            existing_phones.setdefault(lphone, info)  # the oldest lead with it is the original
+        if lemail:
+            existing_emails.setdefault(lemail.lower(), info)
 
     def cell(row: list, field: str):
         i = mapping.get(field)
@@ -427,6 +533,12 @@ async def import_leads(
             continue
         if (phone and phone in existing_phones) or (email and email in existing_emails):
             duplicates += 1
+            hit_p, hit_e = existing_phones.get(phone) if phone else None, existing_emails.get(email) if email else None
+            hit = hit_p or hit_e
+            if hit and duplicates <= 500:  # rows repeated inside the same file have no lead to point at
+                match = [f for f, h in (("phone", hit_p), ("email", hit_e)) if h and h["id"] == hit["id"]]
+                log_attempt(db, user, user.org_id, source="import", name=name, phone=phone, email=email,
+                            matches=[{**hit, "match": match, "hard": True}])
             continue
         value_raw = cell(row, "deal_value")
         try:
@@ -456,9 +568,9 @@ async def import_leads(
         lead.score = compute_score(lead, now)
         db.add(lead)
         if phone:
-            existing_phones.add(phone)
+            existing_phones[phone] = None
         if email:
-            existing_emails.add(email)
+            existing_emails[email] = None
         created += 1
     if new_fields:
         org.lead_fields = fields  # new JSON list, so SQLAlchemy sees the change

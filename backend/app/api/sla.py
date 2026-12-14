@@ -31,6 +31,8 @@ def get_settings_(user: CurrentUser):
 def save_settings(body: SettingsIn, db: DB, user: Manager):
     old = R.settings_for(user.org)
     data = body.model_dump(mode="json")
+    if "silent_days" not in body.model_fields_set:  # the SLA page does not edit it; keep the Silent Leads value
+        data["silent_days"] = old["silent_days"]
     data["stage_hours"] = {k: max(0.0, min(float(v), 24 * 90)) for k, v in data["stage_hours"].items() if k in R.OPEN_STAGES}
     # Turning it on starts the clock now: old leads aren't suddenly all "late".
     if data["enabled"] and (not old["enabled"] or not old["enabled_since"]):

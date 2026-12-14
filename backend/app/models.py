@@ -66,6 +66,9 @@ class Organization(Base):
     billing_profile: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # seller details on invoices (api/invoices.py)
     agreement_settings: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # agreement template + provider signature (api/agreements.py)
     sla_settings: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # response-time targets (app/sla/response.py)
+    forecast_settings: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # stage win chances (api/planning.py)
+    health_settings: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # relationship health weights (app/health.py)
+    recruit_settings: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # hiring: recruiters, scorecard (app/recruit.py)
 
     @property
     def lead_field_defs(self) -> list[dict]:
@@ -127,10 +130,14 @@ class Lead(Base):
     custom_fields: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # {field key: value}
 
     next_followup_at: Mapped[datetime | None] = mapped_column(UTCDateTime, index=True)
+    expected_close_on: Mapped[date | None] = mapped_column(Date)  # when the rep expects to close it (revenue forecast)
     last_contacted_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     first_response_at: Mapped[datetime | None] = mapped_column(UTCDateTime)  # first call/WhatsApp/email by the team (SLA)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
+    # Recovery Center: a deleted lead stays here, hidden from every query (see app/audit.py), until restored or purged.
+    deleted_at: Mapped[datetime | None] = mapped_column(UTCDateTime, index=True)
+    deleted_by_id: Mapped[int | None] = mapped_column(Integer)
 
     owner: Mapped[User | None] = relationship()
 
@@ -463,3 +470,81 @@ from app import sla_models  # noqa: E402,F401
 
 # Lead integrations (JustDial, IndiaMART, Sheets, Meta, Shopify).
 from app import integration_models  # noqa: E402,F401
+
+# Hiring: jobs, candidates, interviews.
+from app import recruit_models  # noqa: E402,F401
+
+
+class AuditLog(Base):
+    """Who changed what on a lead, and when. One row per lead per save; rows saved together share a batch."""
+
+    __tablename__ = "audit_logs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    entity: Mapped[str] = mapped_column(String(20), default="lead")
+    entity_id: Mapped[int] = mapped_column(Integer, index=True)
+    entity_name: Mapped[str | None] = mapped_column(String(200))
+    user_id: Mapped[int | None] = mapped_column(Integer, index=True)  # None = system / integration
+    action: Mapped[str] = mapped_column(String(20))  # create / update / delete / restore / purge
+    changes: Mapped[dict] = mapped_column(JSON, default=dict)  # {field: [old, new]}
+    batch: Mapped[str] = mapped_column(String(32), index=True)
+    source: Mapped[str] = mapped_column(String(20), default="app")
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
+    undone_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    undone_by_id: Mapped[int | None] = mapped_column(Integer)
+
+
+class DuplicateAttempt(Base):
+    """Duplicate Prevention Lock: someone tried to add a lead whose phone / email already exists.
+
+    status: blocked (warned, stopped) / pending (asked a manager) / approved / rejected / overridden (manager created anyway).
+    """
+
+    __tablename__ = "duplicate_attempts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    user_id: Mapped[int | None] = mapped_column(Integer, index=True)
+    source: Mapped[str] = mapped_column(String(20), default="manual")  # manual / edit / import
+    name: Mapped[str | None] = mapped_column(String(200))
+    phone: Mapped[str | None] = mapped_column(String(20))
+    email: Mapped[str | None] = mapped_column(String(255))
+    payload: Mapped[dict | None] = mapped_column(JSON)  # the new lead as typed, to create it on approval
+    matches: Mapped[list] = mapped_column(JSON, default=list)  # [{id, name, owner_id, owner_name, match: [phone, email]}]
+    status: Mapped[str] = mapped_column(String(20), default="blocked", index=True)
+    note: Mapped[str | None] = mapped_column(Text)  # requester's reason / manager's override reason
+    decided_by_id: Mapped[int | None] = mapped_column(Integer)
+    decided_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    decision_note: Mapped[str | None] = mapped_column(Text)
+    lead_id: Mapped[int | None] = mapped_column(Integer)  # the lead created (override / approval) or edited
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
+
+
+class ForecastSnapshot(Base):
+    """Revenue forecast as it stood when a month / quarter began (first look in that period), to compare with what was won."""
+
+    __tablename__ = "forecast_snapshots"
+    __table_args__ = (UniqueConstraint("org_id", "kind", "period", name="uq_forecast_snapshot"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(10))  # month / quarter
+    period: Mapped[str] = mapped_column(String(10))  # 2026-12 / 2026-Q4
+    team: Mapped[float] = mapped_column(Float, default=0)
+    owners: Mapped[dict] = mapped_column(JSON, default=dict)  # {owner_id or "none": expected}
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class HealthSnapshot(Base):
+    """Customer Relationship Health Passport: one score per lead per day, for the trend line."""
+
+    __tablename__ = "health_snapshots"
+    __table_args__ = (UniqueConstraint("lead_id", "day", name="uq_health_lead_day"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id"), index=True)
+    lead_id: Mapped[int] = mapped_column(ForeignKey("leads.id", ondelete="CASCADE"), index=True)
+    day: Mapped[date] = mapped_column(Date, index=True)
+    score: Mapped[int | None] = mapped_column(Integer)  # None = not enough data
+    parts: Mapped[dict] = mapped_column(JSON, default=dict)  # {metric: score or None}

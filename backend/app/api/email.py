@@ -1,4 +1,4 @@
-"""Email: mailbox (SMTP) settings, templates with merge tags, preview, sending to a lead, and the sent log.
+"""Email: mailbox settings (Connect with Google, or SMTP), templates with merge tags, preview, sending to a lead, and the sent log.
 
 - Admins connect the company mailbox. Managers edit templates. Anyone can email leads they can see.
 - Built-in templates (invoices, agreements, follow-ups...) can be edited and reset; custom ones can be added.
@@ -10,11 +10,14 @@ import re
 from datetime import datetime
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Request, status
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, or_, select
 
+from app.core.config import get_settings as app_settings
 from app.core.database import utcnow
+from app.mail import google
 from app.deps import DB, CurrentUser, Manager, get_lead_or_404, is_manager
 from app.mail.service import (
     EMAIL_RE,
@@ -32,12 +35,13 @@ from app.mail.service import (
 from app.mail.templates import CATEGORIES, DEFAULTS, variables_for
 from app.mail_models import EmailLog, EmailTemplate
 from app.models import Lead, Role, User
-from app.whatsapp.crypto import encrypt
+from app.models import Organization
+from app.whatsapp.crypto import decrypt, encrypt
 
 router = APIRouter(prefix="/api/email", tags=["email"])
 lead_router = APIRouter(prefix="/api/leads", tags=["email"])
 
-CategoryLit = Literal["lead", "meeting", "invoice", "agreement", "general"]
+CategoryLit = Literal["lead", "meeting", "invoice", "agreement", "hiring", "general"]
 
 
 def require_admin(user: User) -> None:
@@ -75,8 +79,16 @@ class EmailSettingsIn(BaseModel):
 
 
 def _settings_out(org) -> dict:
+    from app.mail.broadcast import daily_limit
+
     s = org.email_settings or {}
+    g = s.get("google") or {}
     return {
+        "provider": "google" if s.get("provider") == "google" else "smtp",
+        "google_available": google.available(),
+        "google_email": g.get("email") or "",
+        "google_connected_at": g.get("connected_at"),
+        "broadcast_daily_limit": daily_limit(org),
         "enabled": bool(s.get("enabled", True)),  # on by default for a new mailbox
         "host": s.get("host") or "",
         "port": s.get("port") or 587,
@@ -107,11 +119,128 @@ def save_settings(body: EmailSettingsIn, db: DB, user: CurrentUser):
     org = user.org
     old = org.email_settings or {}
     data = body.model_dump(exclude={"password"})
+    data["provider"] = "smtp"
+    for keep in ("google", "broadcast_daily_limit"):  # a connected Google account stays connected, just unused
+        if keep in old:
+            data[keep] = old[keep]
     data["username"] = (body.username or "").strip() or body.from_email
     data["password_enc"] = encrypt(body.password) if body.password else old.get("password_enc")
     org.email_settings = data
     db.commit()
     return _settings_out(org)
+
+
+# ---------------------------------------------------------------- Connect with Google
+def _app_base(request: Request) -> str:
+    return app_settings().public_app_url.strip().rstrip("/") or (request.headers.get("origin") or "").rstrip("/") or str(request.base_url).rstrip("/")
+
+
+def _api_base(request: Request) -> str:
+    return str(request.base_url).rstrip("/")
+
+
+@router.get("/google/start")
+def google_start(request: Request, user: CurrentUser, return_to: str | None = None):
+    """The Google sign-in address. The browser goes there; Google sends it back to /google/callback, which then
+    returns to the app (PUBLIC_APP_URL, else the app address the browser gave; it's signed into the state)."""
+    require_admin(user)
+    if not google.available():
+        raise HTTPException(status.HTTP_409_CONFLICT, "Google sign-in isn't set up on this server yet. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET.")
+    ret = _app_base(request)
+    if not app_settings().public_app_url.strip() and return_to and re.fullmatch(r"https?://[A-Za-z0-9.-]+(:\d+)?", return_to):
+        ret = return_to
+    state = google.make_state(user.org_id, user.id, ret)
+    return {"url": google.auth_url(state, _api_base(request), login_hint=user.email)}
+
+
+@router.get("/google/callback", include_in_schema=False)
+def google_callback(request: Request, db: DB, state: str = "", code: str = "", error: str = ""):
+    """Google redirects the admin's browser here. Not logged in: the signed state says which company asked."""
+    back = "/email?tab=mailbox"
+    try:
+        st = google.read_state(state)
+    except google.GoogleError:
+        return RedirectResponse(f"{_app_base(request)}{back}&google=expired", status_code=303)
+    ret = st.get("ret") or _app_base(request)
+    if error or not code:
+        return RedirectResponse(f"{ret}{back}&google=cancelled", status_code=303)
+    org = db.get(Organization, st["org"])
+    admin = db.get(User, st["uid"])
+    if not org or not admin or admin.org_id != org.id or admin.role != Role.admin or not admin.is_active:
+        return RedirectResponse(f"{ret}{back}&google=denied", status_code=303)
+    try:
+        acct = google.exchange(code, _api_base(request))
+    except google.GoogleError as e:
+        from urllib.parse import quote
+
+        return RedirectResponse(f"{ret}{back}&google=error&reason={quote(str(e)[:200])}", status_code=303)
+    s = dict(org.email_settings or {})
+    old = (s.get("google") or {}).get("refresh_enc")
+    if old and decrypt(old) != acct["refresh_token"]:
+        google.revoke(decrypt(old) or "")
+    s["google"] = {"email": acct["email"], "name": acct["name"], "refresh_enc": encrypt(acct["refresh_token"]),
+                   "connected_by": admin.id, "connected_at": utcnow().isoformat()}
+    s["provider"], s["enabled"] = "google", True
+    s.setdefault("from_name", org.name)
+    org.email_settings = s
+    db.commit()
+    return RedirectResponse(f"{ret}{back}&google=connected", status_code=303)
+
+
+@router.post("/google/use")
+def google_use(db: DB, user: CurrentUser):
+    """Switch back to the already-connected Google account (after using SMTP for a while)."""
+    require_admin(user)
+    s = dict(user.org.email_settings or {})
+    if not (s.get("google") or {}).get("refresh_enc"):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Connect a Google account first")
+    s["provider"], s["enabled"] = "google", True
+    user.org.email_settings = s
+    db.commit()
+    return _settings_out(user.org)
+
+
+@router.post("/google/disconnect")
+def google_disconnect(db: DB, user: CurrentUser):
+    require_admin(user)
+    s = dict(user.org.email_settings or {})
+    g = s.pop("google", None) or {}
+    if g.get("refresh_enc"):
+        google.revoke(decrypt(g["refresh_enc"]) or "")
+    if s.get("provider") == "google":
+        s["provider"] = "smtp"
+    user.org.email_settings = s
+    db.commit()
+    return _settings_out(user.org)
+
+
+class SenderIn(BaseModel):
+    from_name: str | None = Field(None, max_length=120)
+    reply_to: str | None = Field(None, max_length=200)
+    broadcast_daily_limit: int | None = Field(None, ge=1, le=10000)
+
+    @field_validator("reply_to")
+    @classmethod
+    def _email(cls, v: str | None) -> str | None:
+        v = (v or "").strip()
+        if v and not EMAIL_RE.match(v):
+            raise ValueError("Enter a valid email address")
+        return v or None
+
+
+@router.patch("/settings")
+def update_sender(body: SenderIn, db: DB, user: CurrentUser):
+    """Sender name, reply-to and the daily broadcast limit, whichever way the mailbox is connected."""
+    require_admin(user)
+    s = dict(user.org.email_settings or {})
+    for k in body.model_fields_set:
+        v = getattr(body, k)
+        if k == "from_name":
+            v = (v or "").strip() or None
+        s[k] = v
+    user.org.email_settings = s
+    db.commit()
+    return _settings_out(user.org)
 
 
 class TestIn(BaseModel):
@@ -311,6 +440,8 @@ def list_logs(db: DB, user: CurrentUser, lead_id: int | None = None, status_: Li
     elif not is_manager(user):
         mine = select(Lead.id).where(Lead.org_id == user.org_id, Lead.owner_id == user.id)
         q = q.where(or_(EmailLog.sent_by_id == user.id, EmailLog.lead_id.in_(mine)))
+    if lead_id is None:
+        q = q.where(or_(EmailLog.related_type.is_(None), EmailLog.related_type != "broadcast"))  # broadcasts have their own report
     if status_:
         q = q.where(EmailLog.status == status_)
     rows = db.scalars(q.order_by(EmailLog.created_at.desc()).limit(max(1, min(limit, 500)))).all()

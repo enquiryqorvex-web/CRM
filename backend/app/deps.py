@@ -22,6 +22,7 @@ def get_current_user(
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
     if not user.org.is_active:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Your company account is suspended. Contact Qorvex support.")
+    db.info["actor_id"] = user.id  # change log (app/audit.py): who made this request's edits
     return user
 
 

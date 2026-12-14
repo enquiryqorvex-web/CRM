@@ -9,6 +9,7 @@ CATEGORIES = {
     "meeting": "Meetings & site visits",
     "invoice": "Invoices & payments",
     "agreement": "Agreements (SLA)",
+    "hiring": "Hiring & interviews",
     "general": "General",
 }
 
@@ -42,6 +43,17 @@ CATEGORY_VARS = {
         ("agreement.total", "Agreement value"),
         ("agreement.sign_url", "Sign link"),
         ("agreement.expires", "Link expires"),
+    ],
+    "hiring": [
+        ("candidate.name", "Candidate name"),
+        ("candidate.first_name", "Candidate first name"),
+        ("job.title", "Job title"),
+        ("interview.round", "Interview round"),
+        ("interview.when", "Date and time"),
+        ("interview.mode", "In person / video / phone"),
+        ("interview.where", "Place or meeting link"),
+        ("interview.panel", "Interviewers"),
+        ("booking.url", "Pick-your-time link"),
     ],
 }
 
@@ -123,6 +135,52 @@ DEFAULTS: dict[str, dict] = {
         "subject": "Agreement {{agreement.number}} signed",
         "body": "Hi {{lead.first_name}},\n\nThank you for signing agreement {{agreement.number}}. "
         "A copy is attached for your records.\n\nRegards,\n{{company.name}}",
+    },
+    "interview_invite": {
+        "name": "Interview: invite candidate",
+        "category": "hiring",
+        "subject": "Interview for {{job.title}} at {{company.name}}",
+        "body": "Hi {{candidate.first_name}},\n\nThank you for applying for {{job.title}}. We'd like to invite you to the {{interview.round}}.\n\n"
+        "When: {{interview.when}}\nHow: {{interview.mode}}\nWhere: {{interview.where}}\n\n"
+        "A calendar invite is attached. If this time doesn't work, just reply to this email.\n\nRegards,\n{{owner.name}}\n{{company.name}}",
+    },
+    "interview_rescheduled": {
+        "name": "Interview: new time",
+        "category": "hiring",
+        "subject": "New time for your {{job.title}} interview",
+        "body": "Hi {{candidate.first_name}},\n\nYour {{interview.round}} for {{job.title}} has moved to a new time.\n\n"
+        "When: {{interview.when}}\nHow: {{interview.mode}}\nWhere: {{interview.where}}\n\n"
+        "The updated calendar invite is attached.\n\nRegards,\n{{owner.name}}\n{{company.name}}",
+    },
+    "interview_cancelled": {
+        "name": "Interview: cancelled",
+        "category": "hiring",
+        "subject": "Your {{job.title}} interview is cancelled",
+        "body": "Hi {{candidate.first_name}},\n\nWe're sorry, the {{interview.round}} planned for {{interview.when}} is cancelled. "
+        "We'll be in touch about next steps.\n\nRegards,\n{{owner.name}}\n{{company.name}}",
+    },
+    "application_received": {
+        "name": "Application received (from your website)",
+        "category": "hiring",
+        "subject": "We got your application for {{job.title}}",
+        "body": "Hi {{candidate.first_name}},\n\nThank you for applying for {{job.title}} at {{company.name}}. "
+        "Our team will look at your profile and get back to you soon.\n\nRegards,\n{{company.name}}",
+    },
+    "interview_booking": {
+        "name": "Interview: pick your time",
+        "category": "hiring",
+        "subject": "Pick a time for your {{job.title}} interview",
+        "body": "Hi {{candidate.first_name}},\n\nThank you for applying for {{job.title}} at {{company.name}}. "
+        "We'd like to talk to you. Please pick a time that suits you here:\n\n{{booking.url}}\n\n"
+        "You'll get a calendar invite as soon as you book.\n\nRegards,\n{{owner.name}}\n{{company.name}}",
+    },
+    "interview_panel": {
+        "name": "Interview: tell the interviewers",
+        "category": "hiring",
+        "subject": "Interview: {{candidate.name}} for {{job.title}} ({{interview.round}})",
+        "body": "Hi,\n\nYou're on the panel for {{candidate.name}} ({{job.title}}, {{interview.round}}).\n\n"
+        "When: {{interview.when}}\nHow: {{interview.mode}}\nWhere: {{interview.where}}\nPanel: {{interview.panel}}\n\n"
+        "Please add your scorecard in Qorvex (Hiring → My interviews) right after the interview.\n\n{{company.name}}",
     },
 }
 

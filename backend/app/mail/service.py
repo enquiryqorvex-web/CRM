@@ -1,7 +1,8 @@
 """Email sending: company SMTP settings, merge-tag rendering, branded HTML, logging.
 
-Each company connects its own mailbox over SMTP (Gmail / Google Workspace with an app password,
-Zoho, Outlook, any provider). The password is encrypted at rest with the same key as WhatsApp tokens.
+Each company connects its own mailbox: "Connect with Google" (Gmail API, send-only access) or SMTP
+(Zoho, Outlook, any provider, or Gmail with an app password). Secrets are encrypted at rest with the same
+key as WhatsApp tokens.
 """
 
 from __future__ import annotations
@@ -44,10 +45,23 @@ class SmtpConfig:
     from_email: str
     from_name: str
     reply_to: str | None = None
+    provider: str = "smtp"  # smtp | google
+    google_refresh: str | None = None
 
 
 def smtp_config(org: Organization) -> SmtpConfig | None:
+    """How this company sends mail (SMTP or Google), or None if no mailbox is connected and switched on."""
     s = org.email_settings or {}
+    if not s.get("enabled", True):
+        return None
+    if s.get("provider") == "google":
+        g = s.get("google") or {}
+        refresh = decrypt(g.get("refresh_enc"))
+        if not refresh or not g.get("email"):
+            return None
+        return SmtpConfig(host="gmail-api", port=0, security="none", username=g["email"], password="", from_email=g["email"],
+                          from_name=s.get("from_name") or g.get("name") or org.name, reply_to=s.get("reply_to") or None,
+                          provider="google", google_refresh=refresh)
     if not s.get("enabled") or not s.get("host") or not s.get("from_email"):
         return None
     return SmtpConfig(
@@ -62,8 +76,19 @@ def smtp_config(org: Organization) -> SmtpConfig | None:
     )
 
 
+mail_config = smtp_config  # clearer name for new code
+
+
 def deliver(cfg: SmtpConfig, msg: EmailMessage) -> None:
-    """Hand the message to the SMTP server. Tests replace this function."""
+    """Hand the message to Gmail or the SMTP server. Tests replace this function."""
+    if cfg.provider == "google":
+        from app.mail import google
+
+        try:
+            google.send(cfg.google_refresh or "", msg)
+        except google.GoogleError as e:
+            raise EmailError(str(e)) from e
+        return
     ctx = ssl.create_default_context()
     try:
         if cfg.security == "ssl":
@@ -121,14 +146,14 @@ def body_to_html(body: str) -> str:
     return "\n".join(out)
 
 
-def wrap(org: Organization, inner: str) -> str:
+def wrap(org: Organization, inner: str, footer: str = "") -> str:
     name = html.escape(org.name)
     return f"""<!doctype html><html><body style="margin:0;background:#f5f5f4;padding:24px 12px;font-family:Arial,Helvetica,sans-serif;color:#292524">
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td align="center">
 <table role="presentation" width="600" cellspacing="0" cellpadding="0" style="max-width:600px;width:100%;background:#ffffff;border-radius:12px;border:1px solid #e7e5e4">
 <tr><td style="padding:18px 28px;border-bottom:3px solid #10b981;font-size:17px;font-weight:bold;color:#0c0a09">{name}</td></tr>
 <tr><td style="padding:24px 28px;font-size:15px;line-height:1.6">{inner}</td></tr>
-<tr><td style="padding:14px 28px;border-top:1px solid #f5f5f4;font-size:12px;color:#a8a29e">Sent by {name}</td></tr>
+<tr><td style="padding:14px 28px;border-top:1px solid #f5f5f4;font-size:12px;color:#a8a29e">Sent by {name}{footer}</td></tr>
 </table></td></tr></table></body></html>"""
 
 
@@ -165,6 +190,11 @@ SAMPLE_EXTRA = {
     "invoice": {"number": "INV-01", "type": "Tax invoice", "total": "₹59,000.00", "balance": "₹29,000.00", "due_date": "20 Dec 2026"},
     "payment": {"amount": "₹30,000.00"},
     "agreement": {"number": "SLA-001", "total": "₹1,18,000.00", "sign_url": "https://example.com/sign/abc", "expires": "16 Dec 2026"},
+    "candidate": {"name": "Arun Kumar", "first_name": "Arun", "email": "arun@example.com", "phone": "+91 98400 12345"},
+    "job": {"title": "Sales Executive"},
+    "booking": {"url": "https://example.com/book/abc"},
+    "interview": {"round": "HR round", "when": "Monday, 14 December 2026 at 11:00 AM (45 min)", "mode": "Video call",
+                  "where": "https://meet.example.com/abc", "panel": "Priya Raman, Karthik S"},
 }
 
 
@@ -207,6 +237,10 @@ def send_email(
     sender: User | None = None,
     template_key: str | None = None,
     related: tuple[str, int] | None = None,
+    unsubscribe_url: str | None = None,
+    unsubscribe_post: bool = False,
+    pixel_url: str | None = None,
+    activity_text: str | None = None,
 ) -> EmailLog:
     """Render, send and log one email (and a timeline entry on the lead). Raises EmailError if it can't be sent;
     the failed attempt is still logged. The caller commits."""
@@ -222,7 +256,10 @@ def send_email(
 
     subj = render(subject, ctx, escape=False).replace("\n", " ").strip()[:300] or "(no subject)"
     inner = body_to_html(render(body, ctx, escape=True))
-    full = wrap(org, inner)
+    footer = (f' · <a href="{html.escape(unsubscribe_url)}" style="color:#a8a29e">Unsubscribe</a>' if unsubscribe_url else "")
+    full = wrap(org, inner, footer)
+    if pixel_url:
+        full = full.replace("</body>", f'<img src="{html.escape(pixel_url)}" width="1" height="1" alt="" style="display:block;border:0"></body>')
 
     msg = EmailMessage()
     msg["Subject"] = subj
@@ -234,7 +271,14 @@ def send_email(
     if reply_to:
         msg["Reply-To"] = reply_to
     msg["Message-ID"] = make_msgid(domain=cfg.from_email.split("@")[-1])
-    msg.set_content(re.sub(r"<[^>]+>", "", inner.replace("<br>", "\n").replace("</p>", "\n")).strip() or subj)
+    if unsubscribe_url:
+        msg["List-Unsubscribe"] = f"<{unsubscribe_url}>"
+        if unsubscribe_post:
+            msg["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
+    text = re.sub(r"<[^>]+>", "", inner.replace("<br>", "\n").replace("</p>", "\n")).strip() or subj
+    if unsubscribe_url:
+        text += f"\n\n--\nUnsubscribe: {unsubscribe_url}"
+    msg.set_content(text)
     msg.add_alternative(full, subtype="html")
     for a in attachments or []:
         main, _, sub = a.mime.partition("/")
@@ -257,6 +301,6 @@ def send_email(
     if lead:
         files = f" · attached {log.attachments}" if log.attachments else ""
         db.add(Activity(org_id=org.id, lead_id=lead.id, user_id=sender.id if sender else None, type=ActivityType.email,
-                        content=f"Email sent to {log.to}: {subj}{files}"))
+                        content=activity_text or f"Email sent to {log.to}: {subj}{files}"))
     db.flush()
     return log

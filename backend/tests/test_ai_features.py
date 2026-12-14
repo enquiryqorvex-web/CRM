@@ -73,7 +73,8 @@ with TestClient(app) as c:
     hp = c.get("/api/research/health", headers=P).json()
     ok(hp["total_leads"] < h["total_leads"], "rep health is scoped to own leads")
     a = c.post("/api/leads", headers=M, json={"name": "Dup Test", "email": "dup.test@acme.in", "city": "Chennai", "owner_id": plead["owner_id"]}).json()
-    b = c.post("/api/leads", headers=M, json={"name": "Dup Test", "email": "DUP.TEST@acme.in", "phone": "9000011111", "city": "Chennai", "budget": "50 L"}).json()
+    b = c.post("/api/leads", headers=M, json={"name": "Dup Test", "email": "DUP.TEST@acme.in", "phone": "9000011111", "city": "Chennai", "budget": "50 L",
+                                                     "override_reason": "test: let a duplicate in for Lead Cleanup"}).json()
     c.post(f"/api/leads/{b['id']}/activities", headers=M, json={"type": "note", "content": "note on duplicate"})
     h = c.get("/api/research/health", headers=M).json()
     grp = [g for g in h["duplicates"]["groups"] if {x["id"] for x in g["leads"]} >= {a["id"], b["id"]}]

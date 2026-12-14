@@ -24,6 +24,7 @@ export function EditLeadModal({ lead, open, onClose }: { lead: Lead; open: boole
     budget: lead.budget ?? "",
     deal_value: lead.deal_value ? String(lead.deal_value / 100000) : "",
     owner_id: lead.owner_id ? String(lead.owner_id) : "",
+    expected_close_on: lead.expected_close_on ?? "",
   });
   const [temperature, setTemperature] = useState<Temperature | null>(lead.temperature ?? null);
   const [custom, setCustom] = useState<Record<string, string>>(lead.custom_fields ?? {});
@@ -45,6 +46,7 @@ export function EditLeadModal({ lead, open, onClose }: { lead: Lead; open: boole
     if (shown.has("requirement")) body.requirement = extra.requirement.trim() || null;
     if (shown.has("budget")) body.budget = extra.budget.trim() || null;
     if (shown.has("deal_value")) body.deal_value = extra.deal_value ? parseFloat(extra.deal_value) * 100000 : 0;
+    if (shown.has("expected_close_on")) body.expected_close_on = extra.expected_close_on || null;
     if (shown.has("owner")) body.owner_id = extra.owner_id ? Number(extra.owner_id) : null;
     // The server replaces the whole set, so send every value: edited ones plus the hidden ones as they were.
     if ([...shown].some((k) => k.startsWith("cf:"))) body.custom_fields = { ...(lead.custom_fields ?? {}), ...custom };

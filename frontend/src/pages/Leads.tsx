@@ -14,6 +14,7 @@ import { cn, dateTime, inr, phoneDisplay, relTime } from "@/lib/format";
 import { useLeadFields, useLeads, useSources, useUsers } from "@/lib/queries";
 import { useFieldPrefs } from "@/lib/fieldPrefs";
 import { FieldPicker } from "@/components/FieldPicker";
+import { BulkBar } from "@/components/BulkBar";
 
 interface Column {
   key: string;
@@ -79,6 +80,15 @@ export default function LeadsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [text]);
 
+  // Ticked leads for a bulk action. Cleared whenever the list itself changes (filters, page).
+  const [picked, setPicked] = useState<Set<number>>(new Set());
+  const listKey = params.toString();
+  useEffect(() => setPicked(new Set()), [listKey]);
+  const pageIds = data?.items.map((l) => l.id) ?? [];
+  const allPicked = pageIds.length > 0 && pageIds.every((id) => picked.has(id));
+  const togglePick = (id: number) => setPicked((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const togglePage = () => setPicked(allPicked ? new Set() : new Set(pageIds));
+
   const toggleStage = (s: Stage) => update({ stage: stages.includes(s) ? stages.filter((x) => x !== s) : [...stages, s] });
   const pages = data ? Math.max(1, Math.ceil(data.total / data.page_size)) : 1;
 
@@ -122,6 +132,7 @@ export default function LeadsPage() {
           dash
         ),
     },
+    { key: "expected_close_on", label: "Expected close", cell: (l) => (l.expected_close_on ? <span className="tabular-nums text-stone-600">{new Date(l.expected_close_on + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</span> : dash) },
     { key: "last_contact", label: "Last contact", cell: (l) => <span className="text-stone-500">{relTime(l.last_contacted_at)}</span> },
     ...customDefs.map(
       (d): Column => ({ key: `cf:${d.key}`, label: d.label, cell: (l) => (l.custom_fields?.[d.key] ? <span className="text-stone-600">{l.custom_fields[d.key]}</span> : dash) }),
@@ -225,6 +236,7 @@ export default function LeadsPage() {
       </div>
 
       <div className="card overflow-hidden">
+        {picked.size > 0 && <BulkBar ids={[...picked]} onDone={() => setPicked(new Set())} />}
         {isLoading ? (
           <div className="grid h-64 place-items-center"><Spinner className="size-7" /></div>
         ) : (
@@ -234,6 +246,9 @@ export default function LeadsPage() {
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-stone-200 bg-stone-50 text-left text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                    <th className="w-10 py-3 pl-5">
+                      <input type="checkbox" className="size-4 accent-brand-600" checked={allPicked} onChange={togglePage} aria-label="Select all leads on this page" disabled={!pageIds.length} />
+                    </th>
                     {columns.map((c) => (
                       <th key={c.key} className={cn("whitespace-nowrap px-5 py-3", c.right && "text-right")}>{c.label}</th>
                     ))}
@@ -245,11 +260,14 @@ export default function LeadsPage() {
                 <tbody>
                   {!data?.items.length ? (
                     <tr>
-                      <td colSpan={columns.length + 1}>{empty}</td>
+                      <td colSpan={columns.length + 2}>{empty}</td>
                     </tr>
                   ) : (
                     data.items.map((l) => (
-                      <tr key={l.id} onClick={() => navigate(`/leads/${l.id}`)} className="group cursor-pointer border-b border-stone-100 text-stone-600 transition-colors last:border-0 hover:bg-stone-50">
+                      <tr key={l.id} onClick={() => navigate(`/leads/${l.id}`)} className={cn("group cursor-pointer border-b border-stone-100 text-stone-600 transition-colors last:border-0 hover:bg-stone-50", picked.has(l.id) && "bg-brand-50/60")}>
+                        <td className="py-3.5 pl-5" onClick={(e) => e.stopPropagation()}>
+                          <input type="checkbox" className="size-4 accent-brand-600" checked={picked.has(l.id)} onChange={() => togglePick(l.id)} aria-label={`Select ${l.name}`} />
+                        </td>
                         {columns.map((c) => (
                           <td key={c.key} className={cn("whitespace-nowrap px-5 py-3.5", c.right && "text-right")}>{c.cell(l)}</td>
                         ))}
