@@ -1,7 +1,8 @@
 from collections.abc import Iterator
 from datetime import UTC, datetime
+import hashlib
 
-from sqlalchemy import DateTime, create_engine
+from sqlalchemy import DateTime, Engine, create_engine, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from sqlalchemy.types import TypeDecorator
 
@@ -58,18 +59,18 @@ def get_db() -> Iterator[Session]:
         db.close()
 
 
-def add_missing_columns() -> list[str]:
+def add_missing_columns(target_engine: Engine = engine) -> list[str]:
     """Tiny forward-only migration: add model columns that an older database doesn't have yet.
 
     Only adds columns (never drops/changes), and only ones that are nullable or have a server default,
     so it's safe on existing data. Works on SQLite and PostgreSQL. Use Alembic for anything bigger.
     """
-    from sqlalchemy import inspect, text
+    from sqlalchemy import inspect
 
-    insp = inspect(engine)
+    insp = inspect(target_engine)
     existing_tables = set(insp.get_table_names())
     added: list[str] = []
-    with engine.begin() as conn:
+    with target_engine.begin() as conn:
         for table in Base.metadata.sorted_tables:
             if table.name not in existing_tables:
                 continue  # create_all makes new tables
@@ -77,9 +78,44 @@ def add_missing_columns() -> list[str]:
             for col in table.columns:
                 if col.name in have or not (col.nullable or col.server_default is not None):
                     continue
-                ddl = f'ALTER TABLE {table.name} ADD COLUMN {col.name} {col.type.compile(engine.dialect)}'
+                ddl = f'ALTER TABLE {table.name} ADD COLUMN {col.name} {col.type.compile(target_engine.dialect)}'
                 if col.server_default is not None:
                     ddl += f" DEFAULT '{col.server_default.arg}'"
                 conn.execute(text(ddl))
                 added.append(f"{table.name}.{col.name}")
     return added
+
+
+def schema_fingerprint(metadata=Base.metadata) -> str:
+    """Return a stable SHA-256 hash of all table names, column names, and column types."""
+    parts: list[str] = []
+    for table_name in sorted(metadata.tables):
+        table = metadata.tables[table_name]
+        cols = sorted(table.columns, key=lambda c: c.name)
+        parts.append(table_name + ":" + ",".join(f"{c.name}={c.type!r}" for c in cols))
+    return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()
+
+
+def ensure_schema(target_engine: Engine = engine, metadata=Base.metadata) -> tuple[bool, list[str]]:
+    """Run create_all + add_missing_columns only when the schema fingerprint changed.
+
+    Returns (skipped, added_columns).
+    """
+    fp = schema_fingerprint(metadata)
+    with target_engine.begin() as conn:
+        conn.execute(text("CREATE TABLE IF NOT EXISTS schema_meta (key TEXT PRIMARY KEY, value TEXT)"))
+        stored = conn.execute(text("SELECT value FROM schema_meta WHERE key = 'schema_hash'")).scalar()
+    if stored == fp:
+        return True, []
+
+    metadata.create_all(target_engine)
+    added = add_missing_columns(target_engine) if metadata is Base.metadata else []
+    with target_engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO schema_meta (key, value) VALUES ('schema_hash', :v) "
+                "ON CONFLICT (key) DO UPDATE SET value = excluded.value"
+            ),
+            {"v": fp},
+        )
+    return False, added

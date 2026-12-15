@@ -58,10 +58,8 @@ const Landing = lazy(() => import("@/pages/Landing"));
 const OwnerLogin = lazy(() => import("@/pages/owner/OwnerLogin"));
 const OwnerPortal = lazy(() => import("@/pages/owner/OwnerPortal"));
 
-// Whole CRM refreshes itself every 5 seconds while the tab is open (paused when the tab is in the background).
-// Unchanged data keeps the same object, so open forms and screens don't jump.
 const queryClient = new QueryClient({
-  defaultOptions: { queries: { staleTime: 4_000, refetchInterval: 5_000, refetchIntervalInBackground: false, refetchOnWindowFocus: true, retry: 1 } },
+  defaultOptions: { queries: { staleTime: 30_000, refetchInterval: false, refetchIntervalInBackground: false, refetchOnWindowFocus: true, retry: 1 } },
 });
 
 // Pop-up messages always close by themselves, even if the mouse is resting on them

@@ -113,7 +113,7 @@ def _online_since(db: Session, user_id: int) -> datetime | None:
     return logs[0].started_at if logs else None
 
 
-def verify_org(db: Session, org: Organization, participants: dict[str, dict] | None, now: datetime) -> int:
+def verify_org(db: Session, org: Organization, participants: dict[str, dict] | None, now: datetime, tick_sec: int = TICK_SEC) -> int:
     """Credit one tick of monitored/unmonitored time to each online, checked-in employee. Returns samples written."""
     s = settings_for(org)
     tz = org_tz(org.timezone)
@@ -137,10 +137,10 @@ def verify_org(db: Session, org: Organization, participants: dict[str, dict] | N
             ok = (cam or not pol["camera"]) and (scr or not pol["screen"])
             verdict = "VERIFIED" if ok else "UNVERIFIED"
             if ok:
-                a.monitored_sec = (a.monitored_sec or 0) + TICK_SEC
+                a.monitored_sec = (a.monitored_sec or 0) + tick_sec
                 close_logs(db, u.id, ("screen_off",), now)
             else:
-                a.unmonitored_sec = (a.unmonitored_sec or 0) + TICK_SEC
+                a.unmonitored_sec = (a.unmonitored_sec or 0) + tick_sec
                 if not open_logs(db, u.id, ("screen_off",)):
                     missing = [k for k, need, have in (("camera", pol["camera"], cam), ("screen", pol["screen"], scr)) if need and not have]
                     start_log(db, u, today, "screen_off", now, note=" and ".join(missing) + " not shared")
@@ -181,7 +181,7 @@ from app.sla.response import tick as sla_tick  # noqa: E402
 from app.health import tick as health_tick  # noqa: E402
 
 
-def run_tick_sync(participants_by_org: dict[int, dict | None], now: datetime | None = None) -> None:
+def run_tick_sync(participants_by_org: dict[int, dict | None], now: datetime | None = None, tick_sec: int = TICK_SEC) -> None:
     now = now or utcnow()
     with SessionLocal() as db:
         for org in db.scalars(select(Organization).where(Organization.is_active.is_(True))):
@@ -198,7 +198,7 @@ def run_tick_sync(participants_by_org: dict[int, dict | None], now: datetime | N
                 except Exception:
                     log.exception("Health snapshot failed for org %s", org.id)
                 if org.id in participants_by_org:
-                    verify_org(db, org, participants_by_org.get(org.id), now)
+                    verify_org(db, org, participants_by_org.get(org.id), now, tick_sec=tick_sec)
                 db.commit()
             except Exception:
                 db.rollback()
@@ -211,15 +211,16 @@ def _orgs_to_verify() -> list[int]:
 
 
 async def hr_loop() -> None:
-    """Background job: every minute, auto check-out and (when LiveKit is set up) the monitoring verifier."""
+    """Background job: auto check-out and (when LiveKit is set up) the monitoring verifier."""
     while True:
-        await asyncio.sleep(TICK_SEC)
+        tick_sec = get_settings().hr_loop_seconds
+        await asyncio.sleep(tick_sec)
         try:
             parts: dict[int, dict | None] = {}
             if livekit_ready():
                 for org_id in await asyncio.to_thread(_orgs_to_verify):
                     parts[org_id] = await fetch_participants(org_id)
-            await asyncio.to_thread(run_tick_sync, parts)
+            await asyncio.to_thread(run_tick_sync, parts, None, tick_sec)
         except asyncio.CancelledError:
             raise
         except Exception:

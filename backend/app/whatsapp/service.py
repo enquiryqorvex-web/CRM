@@ -670,7 +670,7 @@ def process_due() -> None:
 
 def start_worker(stop: threading.Event) -> threading.Thread:
     def loop():
-        while not stop.wait(20):
+        while not stop.wait(get_settings().wa_worker_idle_seconds):
             try:
                 process_due()
             except Exception:

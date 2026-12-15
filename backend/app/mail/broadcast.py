@@ -288,7 +288,7 @@ def process_due() -> None:
 
 def start_worker(stop: threading.Event) -> threading.Thread:
     def loop():
-        while not stop.wait(30):
+        while not stop.wait(get_settings().email_worker_idle_seconds):
             try:
                 process_due()
             except Exception:

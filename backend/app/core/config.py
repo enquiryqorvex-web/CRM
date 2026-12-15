@@ -84,8 +84,14 @@ class Settings(BaseSettings):
     livekit_api_key: str = ""
     livekit_api_secret: str = ""
 
-    # Auto check-out + monitoring verifier loop (every minute). Tests turn it off.
+    # Auto check-out + monitoring verifier loop. Tests turn it off.
     background_jobs: bool = True
+    # Skip create_all / add_missing_columns entirely on boot (useful once schema is managed externally).
+    skip_schema_check: bool = False
+    # Idle check intervals (seconds) when no active campaign/job is running.
+    wa_worker_idle_seconds: int = 60
+    email_worker_idle_seconds: int = 60
+    hr_loop_seconds: int = 180
 
     # ---------------- WhatsApp (Meta Cloud API) ----------------
     meta_graph_version: str = "v23.0"

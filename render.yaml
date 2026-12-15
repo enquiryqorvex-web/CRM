@@ -3,6 +3,7 @@ services:
     name: qorvex-api
     runtime: python
     plan: free
+    region: singapore
     rootDir: backend
     buildCommand: pip install --upgrade pip && pip install -r requirements-render.txt
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
@@ -26,3 +27,11 @@ services:
         value: gemini
       - key: GEMINI_API_KEY
         sync: false
+      - key: SKIP_SCHEMA_CHECK
+        value: false
+      - key: WA_WORKER_IDLE_SECONDS
+        value: 60
+      - key: EMAIL_WORKER_IDLE_SECONDS
+        value: 60
+      - key: HR_LOOP_SECONDS
+        value: 180

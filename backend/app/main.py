@@ -20,7 +20,7 @@ from app.api import duplicates, phone, planning, recovery, silent, telephony, ti
 from app.api import health as health_api
 from app.api import recruit
 from app.core.config import get_settings
-from app.core.database import Base, add_missing_columns, engine
+from app.core.database import ensure_schema
 from app.monitoring import hr_loop
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
@@ -48,12 +48,18 @@ def _ensure_initial_owner(log: logging.Logger) -> None:
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     log = logging.getLogger("qorvex")
-    log.info("Initializing database...")
-    # Dev convenience. Production schema changes go through Alembic migrations (Phase 6).
-    Base.metadata.create_all(engine)
-    if added := add_missing_columns():
-        log.warning("Database upgraded, added columns: %s", ", ".join(added))
-    Path(get_settings().upload_dir).mkdir(parents=True, exist_ok=True)
+    s = get_settings()
+    if s.skip_schema_check:
+        log.info("Skipping schema check (SKIP_SCHEMA_CHECK=true)")
+    else:
+        log.info("Checking database schema...")
+        # Dev convenience. Production schema changes go through Alembic migrations (Phase 6).
+        skipped, added = ensure_schema()
+        if skipped:
+            log.info("Schema fingerprint unchanged; skipped create_all and column inspection")
+        elif added:
+            log.warning("Database upgraded, added columns: %s", ", ".join(added))
+    Path(s.upload_dir).mkdir(parents=True, exist_ok=True)
     if n := recover_interrupted():
         log.warning("Marked %d interrupted call analyses as failed", n)
     _ensure_initial_owner(log)
