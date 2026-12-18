@@ -2,11 +2,11 @@
    Every page in the app sits in exactly one category, with a plain-language name and a one-line hint. */
 import { useEffect, useMemo, useState } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router";
-import {
+import { BookOpenCheck,
   ArchiveRestore,
-  BarChart3,
   BellRing,
   Bot,
+  Boxes,
   Briefcase,
   BriefcaseBusiness,
   Building2,
@@ -32,13 +32,12 @@ import {
   MessagesSquare,
   MonitorDot,
   PhoneCall,
-  PhoneIncoming,
   Plug,
   Receipt,
   Settings,
   SlidersHorizontal,
   Sun,
-  TrendingDown,
+  Target,
   TrendingUp,
   Users,
   UsersRound,
@@ -103,7 +102,6 @@ const GROUPS: Group[] = [
       { to: "/health", label: "Customer Health", hint: "Who's happy, slipping or at risk", icon: HeartPulse },
       { to: "/duplicates", label: "Duplicate Lock", hint: "Same customer can't be added twice", icon: CopyX },
       { to: "/research", label: "Lead Cleanup", hint: "Fix duplicates and missing details", icon: Wand2 },
-      { to: "/lost-deals", label: "Lost Deals", hint: "Why deals slip, what to change", icon: TrendingDown },
       { to: "/settings/lead-fields", label: "Lead Fields", hint: "Extra details your business needs", icon: SlidersHorizontal, manager: true },
     ],
   },
@@ -112,9 +110,6 @@ const GROUPS: Group[] = [
     tone: { tile: "bg-brand-500/15 ring-brand-400/40", icon: "text-brand-300", bar: "bg-brand-400", dot: "bg-brand-500/15 text-brand-300", strip: "bg-linear-to-r from-brand-50 via-stone-100 to-paper border-stone-200", chip: "bg-brand-600 text-white", on: "text-ink-900 ring-brand-200 bg-white shadow-sm", hover: "hover:bg-white/70 hover:text-ink-900", face: "bg-linear-to-br from-brand-400 to-ink-800 text-white shadow-brand-600/50", edge: "shadow-[0_3px_0_var(--color-brand-300)]" },
     items: [
       { to: "/queue", label: "Next Calls", hint: "Who to call now, most urgent first", icon: ListChecks },
-      { to: "/phone-calls", label: "Call Review", hint: "Check what AI filled in from calls", icon: PhoneIncoming },
-      { to: "/calls", label: "Call Insights", hint: "Every analysed call and its score", icon: BarChart3 },
-      { to: "/copilot", label: "Objection Coach", hint: "Replies when a customer pushes back", icon: MessagesSquare },
     ],
   },
   {
@@ -145,9 +140,17 @@ const GROUPS: Group[] = [
       { to: "/team", label: "Team", hint: "Members, roles and performance", icon: UsersRound, manager: true },
       { to: "/departments", label: "Departments", hint: "Groups, heads and who's in them", icon: Building2, manager: true },
       { to: "/attendance", label: "Attendance", hint: "Check in, check out, late approvals", icon: Clock3 },
-      { to: "/hiring", label: "Hiring", hint: "Jobs, candidates and interviews", icon: BriefcaseBusiness },
+      { to: "/hiring", label: "AI Recruitment", hint: "AI-screened jobs and interviews", icon: BriefcaseBusiness },
       { to: "/leaves", label: "Leave", hint: "Leave, work from home, permissions", icon: CalendarDays },
       { to: "/monitoring", label: "Activity Monitor", hint: "Who's working right now", icon: MonitorDot, manager: true },
+    ],
+  },
+  {
+    key: "products", label: "Products", title: "Qorvex Products", blurb: "Sales and accounts tools", icon: Boxes,
+    tone: { tile: "bg-brand-500/15 ring-brand-400/40", icon: "text-brand-300", bar: "bg-brand-400", dot: "bg-brand-500/15 text-brand-300", strip: "bg-linear-to-r from-brand-50 via-stone-100 to-paper border-stone-200", chip: "bg-brand-600 text-white", on: "text-ink-900 ring-brand-200 bg-white shadow-sm", hover: "hover:bg-white/70 hover:text-ink-900", face: "bg-linear-to-br from-brand-400 to-ink-800 text-white shadow-brand-600/50", edge: "shadow-[0_3px_0_var(--color-brand-300)]" },
+    items: [
+      { to: "/ai-accounts", label: "AI Accounts", hint: "Dealer orders to Tally entries", icon: BookOpenCheck },
+      { to: "/ai-sales", label: "AI Sales", hint: "Call review, insights, coaching", icon: Target, also: ["/phone-calls", "/calls", "/copilot", "/lost-deals"] },
     ],
   },
   {
@@ -206,7 +209,7 @@ export function useNavModel() {
 
   const badges: Record<string, number | undefined> = {
     "/queue": queue.data?.length,
-    "/phone-calls": (phone.data?.to_review ?? 0) + (phone.data?.unmatched ?? 0),
+    "/ai-sales": (phone.data?.to_review ?? 0) + (phone.data?.unmatched ?? 0),
     "/whatsapp": wa.data?.unread,
     "/attendance": hr.data?.pending_late_checkins,
     "/leaves": isManager ? hr.data?.pending_approvals : undefined,

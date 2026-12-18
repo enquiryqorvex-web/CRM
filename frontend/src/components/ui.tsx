@@ -4,6 +4,7 @@ import { Eye, EyeOff, Flame, Loader2, X } from "lucide-react";
 import type { Stage } from "@/lib/api";
 import { STAGE_MAP } from "@/lib/constants";
 import { cn, initials } from "@/lib/format";
+import { CountUp } from "./MotionFx";
 import { useCurrentNav } from "./SideNav";
 
 export function StagePill({ stage, className }: { stage: Stage; className?: string }) {
@@ -54,11 +55,8 @@ export function PageLoader() {
 export function EmptyState({ icon, title, hint, action }: { icon: ReactNode; title: string; hint?: string; action?: ReactNode }) {
   return (
     <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
-      <div className="relative mb-5">
-        <div className="absolute inset-0 scale-150 rounded-full bg-brand-200/40 blur-2xl" />
-        <div className="tile3d relative grid size-16 rotate-[-6deg] place-items-center rounded-2xl bg-linear-to-br from-brand-300 to-brand-600 text-white shadow-brand-600/50">{icon}</div>
-      </div>
-      <p className="text-base font-bold text-stone-800">{title}</p>
+      <div className="fx-floaty mb-4 grid size-14 place-items-center rounded-2xl bg-linear-to-br from-brand-50 to-white text-brand-600 shadow-[0_12px_24px_-12px_rgb(0_154_113/0.45)] ring-1 ring-brand-100">{icon}</div>
+      <p className="text-base font-semibold text-stone-800">{title}</p>
       {hint && <p className="mt-1 max-w-sm text-sm text-stone-500">{hint}</p>}
       {action && <div className="mt-5">{action}</div>}
     </div>
@@ -87,7 +85,7 @@ export function StatTile({
         <p className="stat-label">{label}</p>
         {icon && <span className="-mt-1 grid size-8 shrink-0 place-items-center rounded-xl bg-brand-50 text-brand-700 ring-1 ring-brand-100 [&>svg]:size-4">{icon}</span>}
       </div>
-      <p className={cn("stat-value relative whitespace-nowrap", tone)}>{value}</p>
+      <p className={cn("stat-value relative whitespace-nowrap", tone)}>{typeof value === "string" || typeof value === "number" ? <CountUp value={value} /> : value}</p>
       {hint && <div className="stat-hint relative">{hint}</div>}
       {children && <div className="relative">{children}</div>}
     </>
@@ -106,14 +104,13 @@ export function PageHeader({ title, subtitle, actions }: { title: string; subtit
     <div className="mb-7 flex flex-wrap items-center justify-between gap-4">
       <div className="flex min-w-0 items-center gap-4">
         {Icon && group && (
-          <span className={cn("tile3d grid size-12 shrink-0 place-items-center rounded-2xl", group.tone.face)}>
-            <Icon className="size-6" />
+          <span className="fx-gem tile3d grid size-12 shrink-0 cursor-default place-items-center rounded-2xl bg-linear-to-br from-brand-400 via-brand-500 to-brand-700 text-white shadow-brand-700/40">
+            <Icon className="size-[22px] drop-shadow-[0_2px_3px_rgb(0_0_0/0.25)]" />
           </span>
         )}
         <div className="min-w-0">
-          {group && <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-brand-700/80">{group.title}</p>}
-          <h1 className="text-2xl font-bold tracking-tight text-stone-900">{title}</h1>
-          {subtitle && <p className="mt-0.5 text-sm text-stone-500">{subtitle}</p>}
+          <h1 className="fx-title text-[26px] font-bold tracking-tight text-stone-900">{title}</h1>
+          {subtitle && <p className="fx-sub mt-0.5 text-sm text-stone-500">{subtitle}</p>}
         </div>
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
@@ -144,7 +141,7 @@ export function Modal({
   return (
     <div className="fixed inset-0 z-50 grid place-items-center p-4">
       <div className="absolute inset-0 bg-stone-900/40 backdrop-blur-[2px] animate-fade-in" onClick={onClose} />
-      <div className={cn("relative w-full animate-menu-pop overflow-hidden rounded-3xl bg-white shadow-[0_30px_70px_-20px_rgb(3_45_35/0.45)] ring-1 ring-stone-900/5", width)} role="dialog" aria-label={title}>
+      <div className={cn("fx-modal relative w-full overflow-hidden rounded-3xl bg-white shadow-[0_30px_70px_-20px_rgb(3_45_35/0.45)] ring-1 ring-stone-900/5", width)} role="dialog" aria-label={title}>
         <div className="flex items-center justify-between border-b border-brand-100/70 bg-linear-to-r from-brand-50 via-white to-white px-6 py-4">
           <h2 className="text-base font-bold text-stone-900">{title}</h2>
           <button onClick={onClose} className="rounded-lg p-1.5 text-stone-400 hover:bg-stone-100 hover:text-stone-600" aria-label="Close">

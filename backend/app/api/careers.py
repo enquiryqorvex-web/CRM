@@ -275,10 +275,14 @@ async def apply(
         dest = folder / f"{uuid.uuid4().hex}{ext}"
         dest.write_bytes(data)
         c.resume_path, c.resume_name, c.resume_type = str(dest), fname, H.RESUME_TYPES[ext]
+        from app.recruit_ai import extract_text
+
+        c.resume_text = extract_text(data, ext) or None
 
     owner_id = s.owner_id if s.owner_id and db.scalar(select(User.id).where(User.id == s.owner_id, User.is_active.is_(True))) else None
     pos = (db.scalar(select(func.max(JobApplication.position)).where(JobApplication.job_id == job.id, JobApplication.stage == "new")) or 0) + 1
-    a = JobApplication(org_id=org.id, job_id=job.id, candidate_id=c.id, owner_id=owner_id, position=pos, site_id=s.id)
+    a = JobApplication(org_id=org.id, job_id=job.id, candidate_id=c.id, owner_id=owner_id, position=pos, site_id=s.id,
+                       ai_status="pending" if job.ai_auto is not False else None)  # AI scores it in the background
     db.add(a)
     db.flush()
     H._log(db, a, None, "created", f"Applied for {job.title} on {s.name}")

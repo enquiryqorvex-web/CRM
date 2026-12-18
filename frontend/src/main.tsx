@@ -9,8 +9,8 @@ import { AuthProvider, useAuth } from "@/lib/auth";
 import Login from "@/pages/Login";
 import "./index.css";
 
-const Calls = lazy(() => import("@/pages/Calls"));
-const PhoneCalls = lazy(() => import("@/pages/PhoneCalls"));
+const AiSales = lazy(() => import("@/pages/AiSales"));
+const AiAccounts = lazy(() => import("@/pages/AiAccounts"));
 const Tickets = lazy(() => import("@/pages/Tickets"));
 const EmailPage = lazy(() => import("@/pages/Email"));
 const InvoicesPage = lazy(() => import("@/pages/Invoices"));
@@ -19,9 +19,8 @@ const IntegrationsPage = lazy(() => import("@/pages/Integrations"));
 const SignPage = lazy(() => import("@/pages/Sign"));
 const CareersPage = lazy(() => import("@/pages/Careers"));
 const BookInterviewPage = lazy(() => import("@/pages/BookInterview"));
-const Copilot = lazy(() => import("@/pages/Copilot"));
+const ScreenQuestionsPage = lazy(() => import("@/pages/ScreenQuestions"));
 const DailyReport = lazy(() => import("@/pages/DailyReport"));
-const LostDeals = lazy(() => import("@/pages/LostDeals"));
 const SilentLeads = lazy(() => import("@/pages/SilentLeads"));
 const SalesSimulator = lazy(() => import("@/pages/SalesSimulator"));
 const Recovery = lazy(() => import("@/pages/Recovery"));
@@ -97,6 +96,7 @@ createRoot(document.getElementById("root")!).render(
             <Route path="/sign/:token" element={<SignPage />} />
             <Route path="/careers/:key" element={<CareersPage />} />
             <Route path="/book/:token" element={<BookInterviewPage />} />
+            <Route path="/screen/:token" element={<ScreenQuestionsPage />} />
             <Route
               element={
                 <RequireAuth>
@@ -110,16 +110,19 @@ createRoot(document.getElementById("root")!).render(
               <Route path="leads/:id" element={<LeadDetail />} />
               <Route path="pipeline" element={<Pipeline />} />
               <Route path="followups" element={<Followups />} />
-              <Route path="calls" element={<Calls />} />
-              <Route path="phone-calls" element={<PhoneCalls />} />
+              <Route path="ai-sales" element={<AiSales />} />
+              <Route path="ai-accounts" element={<AiAccounts />} />
+              {/* Old addresses of the AI Sales tools (bookmarks, emails) land on the right tab. */}
+              <Route path="calls" element={<Navigate to="/ai-sales?tab=insights" replace />} />
+              <Route path="phone-calls" element={<Navigate to="/ai-sales" replace />} />
               <Route path="tickets" element={<Tickets />} />
               <Route path="email" element={<EmailPage />} />
               <Route path="invoices" element={<InvoicesPage />} />
               <Route path="sla" element={<SlaPage />} />
               <Route path="integrations" element={<IntegrationsPage />} />
               <Route path="research" element={<Research />} />
-              <Route path="copilot" element={<Copilot />} />
-              <Route path="lost-deals" element={<LostDeals />} />
+              <Route path="copilot" element={<Navigate to="/ai-sales?tab=coach" replace />} />
+              <Route path="lost-deals" element={<Navigate to="/ai-sales?tab=lost" replace />} />
               <Route path="silent-leads" element={<SilentLeads />} />
               <Route path="simulator" element={<SalesSimulator />} />
               <Route path="recovery" element={<Recovery />} />

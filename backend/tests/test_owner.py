@@ -12,6 +12,7 @@ TMP = tempfile.mkdtemp(prefix="qorvex-test-")
 os.environ["DATABASE_URL"] = f"sqlite:///{TMP}/test.db"
 os.environ["UPLOAD_DIR"] = f"{TMP}/uploads"
 os.environ["GEMINI_API_KEY"] = ""
+os.environ["INITIAL_OWNER_EMAIL"] = ""  # don't pick up a dev owner login from backend/.env
 
 from fastapi.testclient import TestClient  # noqa: E402
 

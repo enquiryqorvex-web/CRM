@@ -51,6 +51,10 @@ class JobOpening(Base):
     booking_panel_ids: Mapped[list | None] = mapped_column(JSON)  # interviewers for that self-booked interview
     hiring_manager_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     closing_date: Mapped[date | None] = mapped_column(Date)
+    # AI Recruitment: score every new applicant against this job, and the questions the screening link asks.
+    ai_auto: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    screening_questions: Mapped[list | None] = mapped_column(JSON)
+    client_id: Mapped[int | None] = mapped_column(ForeignKey("recruit_clients.id", ondelete="SET NULL"), index=True)  # agency mode
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
@@ -78,6 +82,7 @@ class Candidate(Base):
     resume_path: Mapped[str | None] = mapped_column(String(500))
     resume_name: Mapped[str | None] = mapped_column(String(200))
     resume_type: Mapped[str | None] = mapped_column(String(100))
+    resume_text: Mapped[str | None] = mapped_column(Text)  # plain text pulled from the resume, for AI scoring and search
     notes: Mapped[str | None] = mapped_column(Text)
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
@@ -106,6 +111,19 @@ class JobApplication(Base):
     site_id: Mapped[int | None] = mapped_column(ForeignKey("career_sites.id", ondelete="SET NULL"))  # applied through this website
     booking_key: Mapped[str | None] = mapped_column(String(40))  # the candidate's "pick your interview time" link
     booking_sent_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    # AI resume score against the job (0-100). Advice only: the AI never rejects anyone by itself.
+    ai_status: Mapped[str | None] = mapped_column(String(10), index=True)  # pending | done | failed | skipped
+    ai_score: Mapped[int | None] = mapped_column(Integer)
+    ai_verdict: Mapped[str | None] = mapped_column(String(10))  # strong | good | maybe | weak
+    ai_summary: Mapped[dict | None] = mapped_column(JSON)  # reason, strengths, gaps, matched / missing skills
+    ai_scored_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    # Screening questionnaire the candidate fills from a link (salary, notice, location, job questions).
+    screen_key: Mapped[str | None] = mapped_column(String(40), index=True)
+    screen_sent_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    screen_done_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    screen_answers: Mapped[list | None] = mapped_column(JSON)  # [{question, answer}]
+    screen_score: Mapped[int | None] = mapped_column(Integer)
+    screen_summary: Mapped[dict | None] = mapped_column(JSON)  # summary, flags
     stage_changed_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
@@ -131,6 +149,9 @@ class Interview(Base):
     status: Mapped[str] = mapped_column(String(10), default="scheduled", index=True)
     result: Mapped[str | None] = mapped_column(String(5))  # pass | hold | fail, once every scorecard is in
     sequence: Mapped[int] = mapped_column(Integer, default=0)  # calendar invite revision
+    reminded_24h: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    reminded_2h: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    noshow_followed: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
@@ -184,4 +205,21 @@ class CareerSite(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))  # who calls these applicants
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class RecruitClient(Base):
+    """Agency mode: a company you hire for. Its jobs, candidates and placements stay grouped under it."""
+
+    __tablename__ = "recruit_clients"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(150))
+    contact_name: Mapped[str | None] = mapped_column(String(150))
+    email: Mapped[str | None] = mapped_column(String(255))
+    phone: Mapped[str | None] = mapped_column(String(20))
+    fee_percent: Mapped[float | None] = mapped_column(Float)  # placement fee as % of annual CTC
+    notes: Mapped[str | None] = mapped_column(Text)
+    active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)

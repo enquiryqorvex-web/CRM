@@ -1,14 +1,15 @@
-/* Hiring: pipeline board, job openings, candidate database and the interview calendar. */
+/* AI Recruitment (Hiring): pipeline board with AI match scores, job openings, talent database, interviews, AI insights, agency clients. */
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 import {
-  AlarmClock, Briefcase, CalendarCheck2, CalendarDays, ChevronLeft, ChevronRight, ClipboardCheck, FileText, Globe, GripVertical, MapPin, PhoneCall,
-  Plus, Search, Settings2, Trophy, UserPlus, Users,
+  AlarmClock, ArrowDownWideNarrow, Briefcase, Building2, CalendarCheck2, CalendarDays, ChevronLeft, ChevronRight, ClipboardCheck, ClipboardList, FileText, Gauge,
+  Globe, GripVertical, MapPin, PhoneCall, Plus, RefreshCw, Search, Settings2, Trophy, Upload, UserPlus, Users, X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Avatar, EmptyState, Modal, PageHeader, PageLoader, StatTile } from "@/components/ui";
 import { Tabs } from "@/components/hrui";
 import { WebsitesTab } from "@/components/hiring/WebsitesTab";
+import { AiChip, AiInsights, BulkImportModal, ClientsTab } from "@/components/hiring/AiPanels";
 import { ApplicationDrawer, RejectModal } from "@/components/hiring/ApplicationDrawer";
 import { CandidateModal } from "@/components/hiring/CandidateModal";
 import { JobModal } from "@/components/hiring/JobModal";
@@ -18,12 +19,12 @@ import { useAuth } from "@/lib/auth";
 import { cn, dateTime } from "@/lib/format";
 import {
   EMPLOYMENT_LABEL, HSTAGE, HSTAGES, JOB_STATUS_LABEL, MODE_LABEL, RESULT_LABEL, RESULT_PILL, SOURCE_LABEL, WORK_MODE_LABEL, money, useAgenda, useApplication,
-  useBoard, useCandidates, useHiringAction, useHiringMeta, useHiringSummary, useJobs, type AgendaItem, type Card, type HStage, type Job,
+  useBoard, useCandidates, useHiringAction, useHiringMeta, useHiringSummary, useJobs, useRecruitClients, type AgendaItem, type Card, type HStage, type Job,
 } from "@/lib/hiring";
 import { useUsers } from "@/lib/queries";
 import { useQuery } from "@tanstack/react-query";
 
-type Tab = "board" | "jobs" | "candidates" | "interviews" | "website";
+type Tab = "board" | "ai" | "jobs" | "candidates" | "interviews" | "website" | "clients";
 
 function timeOnly(iso: string) {
   return new Date(iso).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
@@ -45,6 +46,10 @@ function BoardCard({ c, showJob, onOpen }: { c: Card; showJob: boolean; onOpen: 
         {c.owner_name && <span title={`Calls: ${c.owner_name}`}><Avatar name={c.owner_name} size="sm" className="size-6 text-[10px]" /></span>}
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-1.5 pl-6 text-[11px]">
+        <AiChip score={c.ai_score} status={c.ai_status} />
+        {c.screen_done ? <span className="flex items-center gap-1 rounded-md bg-indigo-50 px-1.5 py-0.5 font-semibold text-indigo-700" title="Screening answered">
+          <ClipboardList className="size-3" /> {c.screen_score ?? "✓"}</span>
+          : c.screen_sent ? <span className="text-stone-400" title="Screening questions sent, waiting">Screening sent</span> : null}
         {c.next_interview && <span className="flex items-center gap-1 rounded-md bg-amber-50 px-1.5 py-0.5 font-semibold text-amber-800"><CalendarDays className="size-3" /> {dateTime(c.next_interview.starts_at)}</span>}
         {c.awaiting_feedback && <span className="flex items-center gap-1 rounded-md bg-rose-50 px-1.5 py-0.5 font-semibold text-rose-700"><ClipboardCheck className="size-3" /> Scorecards due</span>}
         {c.last_result && <span className={cn("rounded-md px-1.5 py-0.5 font-bold ring-1 ring-inset", RESULT_PILL[c.last_result])}>{RESULT_LABEL[c.last_result]}</span>}
@@ -58,7 +63,7 @@ function BoardCard({ c, showJob, onOpen }: { c: Card; showJob: boolean; onOpen: 
   );
 }
 
-function Board({ jobId, setJob, open }: { jobId?: number; setJob: (j?: number) => void; open: (id: number) => void }) {
+function Board({ jobId, setJob, open, onImport }: { jobId?: number; setJob: (j?: number) => void; open: (id: number) => void; onImport: () => void }) {
   const meta = useHiringMeta();
   const jobs = useJobs();
   const users = useUsers();
@@ -68,7 +73,18 @@ function Board({ jobId, setJob, open }: { jobId?: number; setJob: (j?: number) =
   const [over, setOver] = useState<HStage | null>(null);
   const [overrides, setOverrides] = useState<Record<number, HStage>>({});
   const [rejecting, setRejecting] = useState<number | null>(null);
+  const [bestFirst, setBestFirst] = useState(false);
   const rejectApp = useApplication(rejecting);
+
+  async function scoreAll() {
+    if (!jobId) return;
+    try {
+      const r = (await act.mutateAsync({ method: "post", url: `/api/hiring/jobs/${jobId}/ai-score`, body: { rescore: false } })) as { queued: number };
+      toast.success(r.queued ? `AI is scoring ${r.queued} candidate(s)` : "Everyone here is already scored");
+    } catch (err) {
+      toast.error(errorMessage(err));
+    }
+  }
 
   if (isLoading || !data) return <PageLoader />;
   const cards = data.map((c) => (overrides[c.id] ? { ...c, stage: overrides[c.id] } : c));
@@ -108,7 +124,17 @@ function Board({ jobId, setJob, open }: { jobId?: number; setJob: (j?: number) =
             {users.data?.filter((u) => u.is_active).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
           </select>
         )}
-        <p className="text-xs text-stone-500">Drag a card to move it. Click to open.</p>
+        <button type="button" aria-pressed={bestFirst} onClick={() => setBestFirst(!bestFirst)}
+          className={cn("chip", bestFirst ? "border-brand-600 bg-brand-600 text-white" : "border-stone-200 bg-white text-stone-600")}>
+          <ArrowDownWideNarrow className="size-3.5" /> Best AI match first
+        </button>
+        <p className="hidden text-xs text-stone-500 xl:block">Drag a card to move it. Click to open.</p>
+        {recruiter && (
+          <div className="ml-auto flex gap-2">
+            {jobId && <button className="btn-ghost px-3 py-1.5 text-xs" onClick={scoreAll} disabled={act.isPending}><RefreshCw className="size-3.5" /> Score all with AI</button>}
+            <button className="btn-outline px-3 py-1.5 text-xs" onClick={onImport}><Upload className="size-3.5" /> Import resumes</button>
+          </div>
+        )}
       </div>
       {!cards.length ? (
         <div className="card"><EmptyState icon={<Users className="size-7" />} title="No candidates yet" hint={recruiter ? "Open a job and add the first candidate." : "Candidates assigned to you show up here."} /></div>
@@ -117,6 +143,7 @@ function Board({ jobId, setJob, open }: { jobId?: number; setJob: (j?: number) =
           <div className="flex min-w-max gap-3">
             {HSTAGES.map((s) => {
               const col = cards.filter((c) => c.stage === s.key);
+              if (bestFirst) col.sort((x, y) => (y.ai_score ?? -1) - (x.ai_score ?? -1));
               const closed = s.key === "rejected" || s.key === "withdrawn";
               return (
                 <div key={s.key} onDragOver={(e) => { e.preventDefault(); setOver(s.key); }} onDragLeave={() => setOver((o) => (o === s.key ? null : o))}
@@ -158,12 +185,15 @@ function Funnel({ job }: { job: Job }) {
   );
 }
 
-function Jobs({ onBoard, onEdit, onAdd }: { onBoard: (id: number) => void; onEdit: (j: Job) => void; onAdd: (j: Job) => void }) {
+function Jobs({ onBoard, onEdit, onAdd, onImport, clientId, clearClient }: {
+  onBoard: (id: number) => void; onEdit: (j: Job) => void; onAdd: (j: Job) => void; onImport: (j: Job) => void; clientId?: number; clearClient: () => void;
+}) {
   const { data, isLoading } = useJobs();
   const meta = useHiringMeta();
   const [show, setShow] = useState<"active" | "all">("active");
   if (isLoading || !data) return <PageLoader />;
-  const jobs = data.filter((j) => show === "all" || j.status === "open" || j.status === "on_hold" || j.status === "draft");
+  const jobs = data.filter((j) => (show === "all" || j.status === "open" || j.status === "on_hold" || j.status === "draft") && (!clientId || j.client_id === clientId));
+  const clientName = clientId ? data.find((j) => j.client_id === clientId)?.client : null;
   return (
     <div>
       <div className="mb-4 flex gap-2">
@@ -172,6 +202,11 @@ function Jobs({ onBoard, onEdit, onAdd }: { onBoard: (id: number) => void; onEdi
             {k === "active" ? "Active jobs" : `All (${data.length})`}
           </button>
         ))}
+        {clientId && (
+          <button className="chip border-brand-200 bg-brand-50 text-brand-800" onClick={clearClient}>
+            <Building2 className="size-3.5" /> {clientName ?? "Client"} <X className="size-3" />
+          </button>
+        )}
       </div>
       {!jobs.length ? (
         <div className="card"><EmptyState icon={<Briefcase className="size-7" />} title="No jobs open" hint="Open a job to start collecting candidates." /></div>
@@ -181,7 +216,7 @@ function Jobs({ onBoard, onEdit, onAdd }: { onBoard: (id: number) => void; onEdi
             <div key={j.id} className="card flex flex-col p-5">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <p className="text-[11px] font-bold uppercase tracking-wide text-stone-400">{j.code}{j.department && ` · ${j.department}`}</p>
+                  <p className="text-[11px] font-bold uppercase tracking-wide text-stone-400">{j.code}{j.client && ` · for ${j.client}`}{j.department && ` · ${j.department}`}</p>
                   <h3 className="truncate text-lg font-bold text-stone-900">{j.title}</h3>
                   <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-stone-500">
                     {j.location && <span className="flex items-center gap-1"><MapPin className="size-3" />{j.location}</span>}
@@ -204,6 +239,7 @@ function Jobs({ onBoard, onEdit, onAdd }: { onBoard: (id: number) => void; onEdi
               <div className="mt-4 flex flex-wrap gap-2">
                 <button className="btn-primary px-3 py-1.5 text-xs" onClick={() => onBoard(j.id)}>Open board</button>
                 {meta.data?.is_recruiter && j.status !== "closed" && <button className="btn-outline px-3 py-1.5 text-xs" onClick={() => onAdd(j)}><UserPlus className="size-3.5" /> Add candidate</button>}
+                {meta.data?.is_recruiter && j.status !== "closed" && <button className="btn-outline px-3 py-1.5 text-xs" onClick={() => onImport(j)}><Upload className="size-3.5" /> Import resumes</button>}
                 {meta.data?.is_recruiter && <button className="btn-ghost px-3 py-1.5 text-xs" onClick={() => onEdit(j)}>Edit</button>}
               </div>
             </div>
@@ -218,7 +254,10 @@ function Jobs({ onBoard, onEdit, onAdd }: { onBoard: (id: number) => void; onEdi
 function Candidates({ open }: { open: (id: number) => void }) {
   const [q, setQ] = useState("");
   const [source, setSource] = useState("");
-  const { data, isLoading, isFetching } = useCandidates(q, source, true);
+  const [minExp, setMinExp] = useState("");
+  const [maxExp, setMaxExp] = useState("");
+  const [loc, setLoc] = useState("");
+  const { data, isLoading, isFetching } = useCandidates(q, source, true, { minExp, maxExp, location: loc });
   const jobs = useJobs();
   const act = useHiringAction();
   async function addTo(candidateId: number, jobId: number) {
@@ -235,8 +274,14 @@ function Candidates({ open }: { open: (id: number) => void }) {
       <div className="flex flex-wrap items-center gap-2 border-b border-stone-100 px-5 py-3.5">
         <div className="relative w-full sm:w-72">
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-stone-400" />
-          <input className="input py-2 pl-9 text-sm" placeholder="Name, phone, email, company" aria-label="Search candidates" value={q} onChange={(e) => setQ(e.target.value)} />
+          <input className="input py-2 pl-9 text-sm" placeholder="Name, phone, company or any word in the resume" aria-label="Search candidates" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
+        <div className="flex items-center gap-1">
+          <input className="input w-20 py-2 text-sm" inputMode="decimal" placeholder="Min yrs" aria-label="Minimum experience" value={minExp} onChange={(e) => setMinExp(e.target.value)} />
+          <span className="text-stone-400">–</span>
+          <input className="input w-20 py-2 text-sm" inputMode="decimal" placeholder="Max yrs" aria-label="Maximum experience" value={maxExp} onChange={(e) => setMaxExp(e.target.value)} />
+        </div>
+        <input className="input w-36 py-2 text-sm" placeholder="City" aria-label="City" value={loc} onChange={(e) => setLoc(e.target.value)} />
         <select className="input w-auto py-2 text-sm" aria-label="Source" value={source} onChange={(e) => setSource(e.target.value)}>
           <option value="">All sources</option>
           {Object.entries(SOURCE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
@@ -387,7 +432,8 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
   const users = useUsers();
   const act = useHiringAction();
   const s = useQuery({ queryKey: ["hiring", "settings"], queryFn: async () => (await api.get("/api/hiring/settings")).data as {
-    recruiter_ids: number[]; criteria: string[]; slot_step_min: number; buffer_min: number; email_candidate: boolean; email_panel: boolean } });
+    recruiter_ids: number[]; criteria: string[]; slot_step_min: number; buffer_min: number; email_candidate: boolean; email_panel: boolean;
+    ai_reminders: boolean; ai_noshow_followup: boolean; agency_mode: boolean; minutes_per_resume: number; minutes_per_screen_call: number } });
   const [f, setF] = useState<typeof s.data | null>(null);
   const v = f ?? s.data;
   async function save() {
@@ -401,7 +447,7 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
     }
   }
   return (
-    <Modal open onClose={onClose} title="Hiring settings" width="max-w-xl">
+    <Modal open onClose={onClose} title="AI Recruitment settings" width="max-w-xl">
       {!v ? <PageLoader /> : (
         <div className="space-y-5">
           <div>
@@ -441,6 +487,23 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
             <label className="flex items-center gap-2"><input type="checkbox" className="accent-brand-600" checked={v.email_panel} onChange={(e) => setF({ ...v, email_panel: e.target.checked })} /> Email interviewers by default</label>
             <p className="text-xs text-stone-500">Edit the wording under Email → Templates → Hiring & interviews.</p>
           </div>
+          <div className="space-y-1.5 rounded-xl bg-stone-50 p-3 text-sm text-stone-700">
+            <p className="text-xs font-bold uppercase tracking-wide text-stone-400">AI Recruitment</p>
+            <label className="flex items-center gap-2"><input type="checkbox" className="accent-brand-600" checked={v.ai_reminders} onChange={(e) => setF({ ...v, ai_reminders: e.target.checked })} /> Remind candidates 24 hours and 2 hours before their interview</label>
+            <label className="flex items-center gap-2"><input type="checkbox" className="accent-brand-600" checked={v.ai_noshow_followup} onChange={(e) => setF({ ...v, ai_noshow_followup: e.target.checked })} /> When someone misses an interview, email them a pick-a-new-time link</label>
+            <label className="flex items-center gap-2"><input type="checkbox" className="accent-brand-600" checked={v.agency_mode} onChange={(e) => setF({ ...v, agency_mode: e.target.checked })} /> We're a recruitment agency (hire for client companies)</label>
+            <div className="grid grid-cols-2 gap-3 pt-1">
+              <div>
+                <label className="label" htmlFor="hs-mr">Minutes to read one resume</label>
+                <input id="hs-mr" type="number" min={1} max={60} className="input" value={v.minutes_per_resume} onChange={(e) => setF({ ...v, minutes_per_resume: Math.max(1, Number(e.target.value) || 1) })} />
+              </div>
+              <div>
+                <label className="label" htmlFor="hs-mc">Minutes per screening call</label>
+                <input id="hs-mc" type="number" min={1} max={60} className="input" value={v.minutes_per_screen_call} onChange={(e) => setF({ ...v, minutes_per_screen_call: Math.max(1, Number(e.target.value) || 1) })} />
+              </div>
+            </div>
+            <p className="text-xs text-stone-500">Used for the "hours saved" number in AI insights.</p>
+          </div>
           <div className="flex justify-end gap-2">
             <button className="btn-outline" onClick={onClose}>Cancel</button>
             <button className="btn-primary" onClick={save} disabled={act.isPending}>Save</button>
@@ -465,6 +528,11 @@ export default function HiringPage() {
   const [jobModal, setJobModal] = useState<Job | "new" | null>(null);
   const [candModal, setCandModal] = useState<{ jobId?: number } | null>(null);
   const [settings, setSettings] = useState(false);
+  const [importFor, setImportFor] = useState<{ jobId?: number } | null>(null);
+  const jobsQ = useJobs();
+  const agency = !!meta.data?.agency_mode;
+  useRecruitClients(agency && recruiter);
+  const clientParam = params.get("client") ? Number(params.get("client")) : undefined;
 
   const setParam = (patch: Record<string, string | null>) => {
     const p = new URLSearchParams(params);
@@ -476,17 +544,20 @@ export default function HiringPage() {
   if (meta.isLoading || !meta.data) return <PageLoader />;
   const s = sum.data;
   const tabs: [Tab, React.ReactNode][] = recruiter
-    ? [["board", <><Users className="size-4" /> Pipeline</>], ["jobs", <><Briefcase className="size-4" /> Jobs</>], ["candidates", <><UserPlus className="size-4" /> Candidates</>], ["interviews", <><CalendarDays className="size-4" /> Interviews</>], ["website", <><Globe className="size-4" /> Website</>]]
+    ? [["board", <><Users className="size-4" /> Pipeline</>], ["ai", <><Gauge className="size-4" /> AI insights</>], ["jobs", <><Briefcase className="size-4" /> Jobs</>],
+       ...(agency ? [["clients", <><Building2 className="size-4" /> Clients</>] as [Tab, React.ReactNode]] : []),
+       ["candidates", <><UserPlus className="size-4" /> Talent database</>], ["interviews", <><CalendarDays className="size-4" /> Interviews</>], ["website", <><Globe className="size-4" /> Website</>]]
     : [["interviews", <><CalendarDays className="size-4" /> My interviews</>], ["board", <><Users className="size-4" /> My candidates</>]];
 
   return (
     <div className="space-y-6 animate-fade-in">
       <PageHeader
-        title="Hiring"
-        subtitle={recruiter ? "Open jobs, every candidate's progress and the interview calendar in one place." : "Interviews you're on and candidates you're calling."}
+        title="AI Recruitment"
+        subtitle={recruiter ? "AI reads every resume, screens candidates and reminds them. You pick who to hire." : "Interviews you're on and candidates you're calling."}
         actions={recruiter && (
           <>
-            {isManager && <button className="btn-ghost" onClick={() => setSettings(true)} aria-label="Hiring settings"><Settings2 className="size-4" /></button>}
+            {isManager && <button className="btn-ghost" onClick={() => setSettings(true)} aria-label="AI Recruitment settings"><Settings2 className="size-4" /></button>}
+            <button className="btn-outline" onClick={() => setImportFor({ jobId })}><Upload className="size-4" /> Import resumes</button>
             <button className="btn-outline" onClick={() => setJobModal("new")}><Plus className="size-4" /> New job</button>
             <button className="btn-primary" onClick={() => setCandModal({ jobId })}><UserPlus className="size-4" /> Add candidate</button>
           </>
@@ -517,8 +588,11 @@ export default function HiringPage() {
 
       <div>
         <Tabs tabs={tabs} value={tab} onChange={(t) => setParam({ tab: t })} />
-        {tab === "board" && <Board jobId={jobId} setJob={(j) => setParam({ job: j ? String(j) : null })} open={open} />}
-        {tab === "jobs" && recruiter && <Jobs onBoard={(id) => setParam({ tab: "board", job: String(id) })} onEdit={setJobModal} onAdd={(j) => setCandModal({ jobId: j.id })} />}
+        {tab === "board" && <Board jobId={jobId} setJob={(j) => setParam({ job: j ? String(j) : null })} open={open} onImport={() => setImportFor({ jobId })} />}
+        {tab === "ai" && recruiter && <AiInsights open={open} />}
+        {tab === "jobs" && recruiter && <Jobs onBoard={(id) => setParam({ tab: "board", job: String(id) })} onEdit={setJobModal} onAdd={(j) => setCandModal({ jobId: j.id })}
+          onImport={(j) => setImportFor({ jobId: j.id })} clientId={clientParam} clearClient={() => setParam({ client: null })} />}
+        {tab === "clients" && recruiter && agency && <ClientsTab onJobs={(cid) => setParam({ tab: "jobs", client: String(cid) })} />}
         {tab === "candidates" && recruiter && <Candidates open={open} />}
         {tab === "interviews" && <Agenda open={open} forceMine={!recruiter} />}
         {tab === "website" && recruiter && <WebsitesTab />}
@@ -528,6 +602,7 @@ export default function HiringPage() {
       {jobModal && <JobModal job={jobModal === "new" ? undefined : jobModal} onClose={() => setJobModal(null)} />}
       {candModal && <CandidateModal jobId={candModal.jobId} onClose={() => setCandModal(null)} onOpen={open} />}
       {settings && <SettingsModal onClose={() => setSettings(false)} />}
+      {importFor && jobsQ.data && <BulkImportModal jobs={jobsQ.data} jobId={importFor.jobId} onClose={() => setImportFor(null)} onOpen={(id) => { setImportFor(null); open(id); }} />}
     </div>
   );
 }

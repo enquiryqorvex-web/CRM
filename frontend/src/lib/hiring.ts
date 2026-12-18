@@ -43,6 +43,9 @@ export interface Meta {
   email_candidate: boolean;
   email_panel: boolean;
   timezone: string;
+  agency_mode: boolean;
+  ai_ready: boolean;
+  ai_reminders: boolean;
 }
 export interface Round { name: string; mode: IMode; duration_min: number; questions: string[] }
 export interface Job {
@@ -51,8 +54,9 @@ export interface Job {
   openings: number; description: string; skills: string[]; rounds: Round[]; status: JobStatus; is_public: boolean; self_book: boolean; booking_panel_ids: number[];
   hiring_manager_id: number | null; hiring_manager: string | null; closing_date: string | null; created_at: string;
   counts: Partial<Record<HStage, number>>; applicants: number; hired: number; active: number; left: number;
+  ai_auto: boolean; screening_questions: string[]; client_id: number | null; client: string | null;
 }
-export type JobInput = Omit<Job, "id" | "code" | "department" | "hiring_manager" | "created_at" | "counts" | "applicants" | "hired" | "active" | "left">;
+export type JobInput = Omit<Job, "id" | "code" | "department" | "hiring_manager" | "created_at" | "counts" | "applicants" | "hired" | "active" | "left" | "client">;
 export interface CandidateT {
   id: number; name: string; email: string | null; phone: string | null; location: string | null; current_company: string | null;
   current_title: string | null; experience_years: number | null; current_ctc: number | null; expected_ctc: number | null;
@@ -65,6 +69,17 @@ export interface Card {
   company: string | null; experience_years: number | null; source: string; has_resume: boolean; owner_id: number | null; owner_name: string | null;
   rating: number | null; score: number | null; days_in_stage: number; next_interview: { id: number; name: string; starts_at: string } | null;
   awaiting_feedback: boolean; last_result: IResult | null; next_call_at: string | null; last_call_outcome: CallOutcome | null;
+  ai_score: number | null; ai_verdict: Verdict | null; ai_status: AiStatus | null; screen_score: number | null; screen_done: boolean; screen_sent: boolean;
+}
+export type Verdict = "strong" | "good" | "maybe" | "weak";
+export type AiStatus = "pending" | "done" | "failed" | "skipped";
+export interface AiScore {
+  status: AiStatus | null; score: number | null; verdict: Verdict | null; scored_at: string | null; reason: string | null;
+  strengths: string[] | null; gaps: string[] | null; matched_skills: string[] | null; missing_skills: string[] | null; engine: "ai" | "basic" | null;
+}
+export interface Screening {
+  sent_at: string | null; done_at: string | null; score: number | null; answers: { id: string; question: string; answer: string }[];
+  summary: string | null; flags: string[];
 }
 export interface PanelEntry {
   user_id: number; name: string; submitted: boolean; result: IResult | null; rating: number | null; scores: Record<string, number> | null;
@@ -85,6 +100,8 @@ export interface AppDetail {
   next_step: NextStep | null; other_jobs: { id: number; job: string; stage: HStage }[];
   site?: string | null;
   booking?: { active: boolean; sent_at: string | null; available: boolean; url: string | null } | null;
+  ai?: AiScore | null;
+  screening?: Screening | null;
 }
 export interface Slots {
   days: { date: string; label: string; slots: { start: string; label: string }[]; more: number; blocked: string[] }[];
@@ -113,10 +130,13 @@ export const useBoard = (jobId?: number, ownerId?: number) =>
   });
 export const useApplication = (id: number | null) =>
   useQuery({ queryKey: [...K, "app", id], queryFn: async () => (await api.get<AppDetail>(`/api/hiring/applications/${id}`)).data, enabled: !!id });
-export const useCandidates = (q: string, source: string, enabled: boolean) =>
+export interface TalentFilter { minExp?: string; maxExp?: string; location?: string }
+export const useCandidates = (q: string, source: string, enabled: boolean, t: TalentFilter = {}) =>
   useQuery({
-    queryKey: [...K, "candidates", q, source],
-    queryFn: async () => (await api.get<CandidateT[]>("/api/hiring/candidates", { params: { q: q || undefined, source: source || undefined } })).data,
+    queryKey: [...K, "candidates", q, source, t.minExp ?? "", t.maxExp ?? "", t.location ?? ""],
+    queryFn: async () => (await api.get<CandidateT[]>("/api/hiring/candidates", { params: {
+      q: q || undefined, source: source || undefined, min_exp: t.minExp || undefined, max_exp: t.maxExp || undefined, location: t.location || undefined,
+    } })).data,
     placeholderData: keepPreviousData, enabled,
   });
 export const useAgenda = (start: string, end: string, mine: boolean) =>
@@ -166,3 +186,34 @@ export const useCareerSites = () =>
 /** Where the app is reachable for candidates (server setting, else this browser's address). */
 export const appOrigin = (fromServer?: string) => (fromServer || window.location.origin).replace(/\/$/, "");
 export const absUrl = (u: string) => (u.startsWith("/") ? window.location.origin + u : u);
+
+/* ------------------------------------------------------------------ AI Recruitment */
+export const VERDICT: Record<Verdict, { label: string; pill: string; bar: string }> = {
+  strong: { label: "Strong match", pill: "bg-emerald-50 text-emerald-800 ring-emerald-200", bar: "bg-emerald-500" },
+  good: { label: "Good match", pill: "bg-sky-50 text-sky-800 ring-sky-200", bar: "bg-sky-500" },
+  maybe: { label: "Maybe", pill: "bg-amber-50 text-amber-800 ring-amber-200", bar: "bg-amber-500" },
+  weak: { label: "Weak match", pill: "bg-stone-100 text-stone-600 ring-stone-200", bar: "bg-stone-400" },
+};
+export const verdictOf = (score: number): Verdict => (score >= 80 ? "strong" : score >= 60 ? "good" : score >= 40 ? "maybe" : "weak");
+
+export interface AiDashboard {
+  days: number; ai_ready: boolean; resumes_scored: number; screenings_done: number; reminders_sent: number; noshow_followups: number; imported: number;
+  hours_saved: number; ai_spend: number; waiting_for_ai: number; screening_waiting: number; interviews_next_24h: number;
+  buckets: Record<Verdict | "unscored", number>;
+  top: { id: number; name: string; job: string; score: number; verdict: Verdict; stage: HStage; screen_score: number | null }[];
+  settings: { minutes_per_resume: number; minutes_per_screen_call: number; ai_reminders: boolean; ai_noshow_followup: boolean };
+}
+export const useAiDashboard = (days: number) =>
+  useQuery({ queryKey: [...K, "ai-dashboard", days], queryFn: async () => (await api.get<AiDashboard>("/api/hiring/ai/dashboard", { params: { days } })).data });
+
+export interface RecruitClientT {
+  id: number; name: string; contact_name: string | null; email: string | null; phone: string | null; fee_percent: number | null; notes: string | null;
+  active: boolean; jobs: number; open_jobs: number; in_pipeline: number; placements: number; fees: number | null;
+}
+export const useRecruitClients = (enabled = true) =>
+  useQuery({ queryKey: [...K, "clients"], queryFn: async () => (await api.get<RecruitClientT[]>("/api/hiring/clients")).data, enabled });
+
+export interface ImportResult {
+  file: string; status: "created" | "existing" | "already" | "failed"; name?: string | null; application_id?: number; candidate_id?: number;
+  score?: number | null; verdict?: Verdict | null; error?: string;
+}

@@ -69,6 +69,7 @@ class Organization(Base):
     forecast_settings: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # stage win chances (api/planning.py)
     health_settings: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # relationship health weights (app/health.py)
     recruit_settings: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # hiring: recruiters, scorecard (app/recruit.py)
+    accounts_settings: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # AI Accounts: Tally ledgers, users (app/accounts.py)
 
     @property
     def lead_field_defs(self) -> list[dict]:
@@ -505,6 +506,7 @@ from app import integration_models  # noqa: E402,F401
 
 # Hiring: jobs, candidates, interviews.
 from app import recruit_models  # noqa: E402,F401
+from app import accounts_models  # noqa: E402,F401
 
 
 class AuditLog(Base):

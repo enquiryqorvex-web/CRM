@@ -14,6 +14,7 @@ import {
   type AppDetail, type CallOutcome, type HStage, type InterviewT, type Round,
 } from "@/lib/hiring";
 import { useUsers } from "@/lib/queries";
+import { AiScoreCard, ScreeningCard } from "./AiPanels";
 import { CandidateModal } from "./CandidateModal";
 import { ScheduleModal, reportEmails } from "./ScheduleModal";
 import { ScorecardModal, Stars } from "./ScorecardModal";
@@ -291,6 +292,9 @@ export function ApplicationDrawer({ id, onClose }: { id: number; onClose: () => 
                   {stepAction}
                 </div>
               )}
+
+              <AiScoreCard app={a} />
+              <ScreeningCard app={a} />
 
               {canAct && (
                 <div>
