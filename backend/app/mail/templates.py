@@ -54,6 +54,8 @@ CATEGORY_VARS = {
         ("interview.where", "Place or meeting link"),
         ("interview.panel", "Interviewers"),
         ("booking.url", "Pick-your-time link"),
+        ("screening.url", "Screening questions link"),
+        ("reminder.when", "Reminder: tomorrow / 2 hours"),
     ],
 }
 
@@ -173,6 +175,30 @@ DEFAULTS: dict[str, dict] = {
         "body": "Hi {{candidate.first_name}},\n\nThank you for applying for {{job.title}} at {{company.name}}. "
         "We'd like to talk to you. Please pick a time that suits you here:\n\n{{booking.url}}\n\n"
         "You'll get a calendar invite as soon as you book.\n\nRegards,\n{{owner.name}}\n{{company.name}}",
+    },
+    "screening_invite": {
+        "name": "AI Recruitment: screening questions",
+        "category": "hiring",
+        "subject": "A few quick questions about your {{job.title}} application",
+        "body": "Hi {{candidate.first_name}},\n\nThank you for applying for {{job.title}} at {{company.name}}. "
+        "To move ahead quickly, please answer a few short questions (about 2 minutes, works on your phone):\n\n{{screening.url}}\n\n"
+        "Regards,\n{{owner.name}}\n{{company.name}}",
+    },
+    "interview_reminder": {
+        "name": "AI Recruitment: interview reminder",
+        "category": "hiring",
+        "subject": "Reminder: your {{job.title}} interview {{reminder.when}}",
+        "body": "Hi {{candidate.first_name}},\n\nA quick reminder about your {{interview.round}} for {{job.title}}.\n\n"
+        "When: {{interview.when}}\nHow: {{interview.mode}}\nWhere: {{interview.where}}\n\n"
+        "If you can't make it, please reply to this email so we can find another time.\n\nRegards,\n{{owner.name}}\n{{company.name}}",
+    },
+    "interview_missed": {
+        "name": "AI Recruitment: missed interview",
+        "category": "hiring",
+        "subject": "We missed you at your {{job.title}} interview",
+        "body": "Hi {{candidate.first_name}},\n\nWe were expecting you for the {{interview.round}} ({{interview.when}}) but couldn't connect. "
+        "No problem, it happens. If you're still interested, please pick a new time here:\n\n{{booking.url}}\n\n"
+        "Regards,\n{{owner.name}}\n{{company.name}}",
     },
     "interview_panel": {
         "name": "Interview: tell the interviewers",

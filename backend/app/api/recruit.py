@@ -29,7 +29,7 @@ from app.mail.service import Attachment, EmailError, build_context, get_template
 from app.models import Department, Organization, User
 from app.recruit_models import (
     CALL_OUTCOMES, CLOSED_STAGES, EMPLOYMENT_TYPES, INTERVIEW_MODES, JOB_STATUSES, OPEN_STAGES, REJECT_REASONS, RESULTS, SOURCES,
-    STAGES, WORK_MODES, Candidate, CareerSite, Interview, InterviewPanel, JobApplication, JobOpening, RecruitActivity,
+    STAGES, WORK_MODES, Candidate, CareerSite, Interview, InterviewPanel, JobApplication, JobOpening, RecruitActivity, RecruitClient,
 )
 from app.services import org_tz
 
@@ -90,7 +90,14 @@ def meta(user: CurrentUser):
         "call_outcomes": [{"key": k, "label": OUTCOME_LABEL[k], "connected": k in CONNECTED} for k in CALL_OUTCOMES],
         "criteria": s.criteria, "email_ready": smtp_config(user.org) is not None,
         "email_candidate": s.email_candidate, "email_panel": s.email_panel, "timezone": user.org.timezone,
+        "agency_mode": s.agency_mode, "ai_ready": _ai_ready(), "ai_reminders": s.ai_reminders,
     }
+
+
+def _ai_ready() -> bool:
+    from app.ai.llm import get_llm
+
+    return get_llm() is not None
 
 
 @router.get("/settings")
@@ -144,11 +151,19 @@ class JobIn(BaseModel):
     booking_panel_ids: list[int] = Field(default_factory=list, max_length=10)
     hiring_manager_id: int | None = None
     closing_date: date | None = None
+    ai_auto: bool = True
+    screening_questions: list[str] = Field(default_factory=list, max_length=10)
+    client_id: int | None = None
 
     @field_validator("skills")
     @classmethod
     def _skills(cls, v):
         return clean_tags(v)
+
+    @field_validator("screening_questions")
+    @classmethod
+    def _questions(cls, v):
+        return [q.strip()[:300] for q in v if q and q.strip()]
 
     @model_validator(mode="after")
     def _ranges(self):
@@ -177,6 +192,10 @@ def _check_refs(db: Session, user: User, body: JobIn) -> None:
         _members(db, user, [body.hiring_manager_id])
     if body.booking_panel_ids:
         _members(db, user, body.booking_panel_ids)
+    if body.client_id:
+        cl = db.get(RecruitClient, body.client_id)
+        if not cl or cl.org_id != user.org_id:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Unknown client")
 
 
 def _stage_counts(db: Session, job_ids: list[int]) -> dict[int, dict[str, int]]:
@@ -188,7 +207,11 @@ def _stage_counts(db: Session, job_ids: list[int]) -> dict[int, dict[str, int]]:
     return out
 
 
-def _job_out(j: JobOpening, counts: dict[str, int], names: dict[int, str], deps: dict[int, str]) -> dict:
+def _clients(db: Session, org_id: int) -> dict[int, str]:
+    return dict(db.execute(select(RecruitClient.id, RecruitClient.name).where(RecruitClient.org_id == org_id)).all())
+
+
+def _job_out(j: JobOpening, counts: dict[str, int], names: dict[int, str], deps: dict[int, str], clients: dict[int, str] | None = None) -> dict:
     hired = counts.get("hired", 0)
     return {
         "id": j.id, "code": job_code(j), "title": j.title, "department_id": j.department_id, "department": deps.get(j.department_id),
@@ -199,19 +222,24 @@ def _job_out(j: JobOpening, counts: dict[str, int], names: dict[int, str], deps:
         "hiring_manager": names.get(j.hiring_manager_id), "closing_date": j.closing_date.isoformat() if j.closing_date else None,
         "created_at": _iso(j.created_at), "counts": counts, "applicants": sum(counts.values()), "hired": hired,
         "active": sum(n for s, n in counts.items() if s in OPEN_STAGES), "left": max(0, j.openings - hired),
+        "ai_auto": bool(j.ai_auto if j.ai_auto is not None else True), "screening_questions": j.screening_questions or [],
+        "client_id": j.client_id, "client": (clients or {}).get(j.client_id),
     }
 
 
 @router.get("/jobs")
-def list_jobs(db: DB, user: CurrentUser, status_: str | None = Query(None, alias="status")):
+def list_jobs(db: DB, user: CurrentUser, status_: str | None = Query(None, alias="status"), client_id: int | None = None):
     q = select(JobOpening).where(JobOpening.org_id == user.org_id)
     if status_:
         q = q.where(JobOpening.status == status_)
+    if client_id:
+        q = q.where(JobOpening.client_id == client_id)
     jobs = db.scalars(q.order_by(JobOpening.status != "open", JobOpening.created_at.desc())).all()
     counts = _stage_counts(db, [j.id for j in jobs])
     names = _names(db, [j.hiring_manager_id for j in jobs])
     deps = dict(db.execute(select(Department.id, Department.name).where(Department.org_id == user.org_id)).all())
-    return [_job_out(j, counts[j.id], names, deps) for j in jobs]
+    clients = _clients(db, user.org_id)
+    return [_job_out(j, counts[j.id], names, deps, clients) for j in jobs]
 
 
 @router.post("/jobs", status_code=201)
@@ -238,7 +266,7 @@ def create_job(body: JobIn, db: DB, user: CurrentUser):
 def get_job(job_id: int, db: DB, user: CurrentUser):
     j = _job_or_404(db, user, job_id)
     deps = dict(db.execute(select(Department.id, Department.name).where(Department.org_id == user.org_id)).all())
-    return _job_out(j, _stage_counts(db, [j.id])[j.id], _names(db, [j.hiring_manager_id]), deps)
+    return _job_out(j, _stage_counts(db, [j.id])[j.id], _names(db, [j.hiring_manager_id]), deps, _clients(db, user.org_id))
 
 
 @router.put("/jobs/{job_id}")
@@ -366,6 +394,7 @@ def check_candidate(body: DupCheckIn, db: DB, user: CurrentUser):
 
 @router.get("/candidates")
 def list_candidates(db: DB, user: CurrentUser, q: str | None = None, source: str | None = None, skill: str | None = None,
+                    min_exp: float | None = None, max_exp: float | None = None, location: str | None = None,
                     limit: int = Query(200, le=500)):
     R.require_recruiter(user)
     query = select(Candidate).where(Candidate.org_id == user.org_id)
@@ -373,12 +402,18 @@ def list_candidates(db: DB, user: CurrentUser, q: str | None = None, source: str
         t = f"%{q.strip().lower()}%"
         digits = R.norm_phone(q)
         conds = [func.lower(Candidate.name).like(t), Candidate.email.like(t), func.lower(Candidate.current_company).like(t),
-                 func.lower(Candidate.current_title).like(t)]
+                 func.lower(Candidate.current_title).like(t), func.lower(Candidate.resume_text).like(t)]
         if digits and len(digits) >= 4:
             conds.append(Candidate.phone.like(f"%{digits}%"))
         query = query.where(or_(*conds))
     if source:
         query = query.where(Candidate.source == source)
+    if min_exp is not None:
+        query = query.where(Candidate.experience_years >= min_exp)
+    if max_exp is not None:
+        query = query.where(Candidate.experience_years <= max_exp)
+    if location and location.strip():
+        query = query.where(func.lower(Candidate.location).like(f"%{location.strip().lower()}%"))
     rows = db.scalars(query.order_by(Candidate.created_at.desc()).limit(limit)).all()
     if skill:
         s = skill.strip().lower()
@@ -483,6 +518,12 @@ async def upload_resume(cid: int, db: DB, user: CurrentUser, file: UploadFile = 
     dest.write_bytes(data)
     old = c.resume_path
     c.resume_path, c.resume_name, c.resume_type, c.updated_at = str(dest), name, RESUME_TYPES[ext], utcnow()
+    from app.recruit_ai import extract_text
+
+    c.resume_text = extract_text(data, ext) or None
+    for a in db.scalars(select(JobApplication).where(JobApplication.candidate_id == c.id, JobApplication.stage.in_(OPEN_STAGES))):
+        if a.job.ai_auto is not False:
+            a.ai_status = "pending"  # score again with the resume
     db.commit()
     if old and old != str(dest):
         Path(old).unlink(missing_ok=True)
@@ -515,7 +556,8 @@ def _add_to_job(db: Session, user: User, c: Candidate, job: JobOpening, owner_id
     if owner_id:
         _members(db, user, [owner_id])
     pos = (db.scalar(select(func.max(JobApplication.position)).where(JobApplication.job_id == job.id, JobApplication.stage == "new")) or 0) + 1
-    a = JobApplication(org_id=user.org_id, job_id=job.id, candidate_id=c.id, owner_id=owner_id, position=pos)
+    a = JobApplication(org_id=user.org_id, job_id=job.id, candidate_id=c.id, owner_id=owner_id, position=pos,
+                       ai_status="pending" if job.ai_auto is not False else None)
     db.add(a)
     db.flush()
     _log(db, a, user, "created", f"Added to {job.title} ({job_code(job)})")
@@ -582,6 +624,8 @@ def board(db: DB, user: CurrentUser, job_id: int | None = None, owner_id: int | 
             "next_interview": {"id": upcoming.id, "name": upcoming.name, "starts_at": _iso(upcoming.starts_at)} if upcoming else None,
             "awaiting_feedback": len(waiting) > 0, "last_result": last_done.result if last_done else None,
             "next_call_at": _iso(a.next_call_at), "last_call_outcome": a.last_call_outcome,
+            "ai_score": a.ai_score, "ai_verdict": a.ai_verdict, "ai_status": a.ai_status,
+            "screen_score": a.screen_score, "screen_done": a.screen_done_at is not None, "screen_sent": a.screen_sent_at is not None,
         })
     return out
 
@@ -660,6 +704,11 @@ def application_detail(aid: int, db: DB, user: CurrentUser):
                                         "available": bool(job.booking_panel_ids), "url": booking_url(a) if a.booking_key else None},
         "other_jobs": [] if hidden else [{"id": o.id, "job": o.job.title, "stage": o.stage} for o in db.scalars(
             select(JobApplication).where(JobApplication.candidate_id == c.id, JobApplication.id != a.id)).all()],
+        "ai": None if hidden else {"status": a.ai_status, "score": a.ai_score, "verdict": a.ai_verdict, "scored_at": _iso(a.ai_scored_at),
+                                   **{k: (a.ai_summary or {}).get(k) for k in ("reason", "strengths", "gaps", "matched_skills", "missing_skills", "engine")}},
+        "screening": None if hidden else {"sent_at": _iso(a.screen_sent_at), "done_at": _iso(a.screen_done_at), "score": a.screen_score,
+                                          "answers": a.screen_answers or [], "summary": (a.screen_summary or {}).get("summary"),
+                                          "flags": (a.screen_summary or {}).get("flags") or []},
     }
 
 

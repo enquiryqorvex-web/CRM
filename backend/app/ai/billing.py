@@ -40,6 +40,11 @@ ACTIONS: dict[str, tuple[str, str, float, float]] = {
     "lost_deal": ("Lost Deal AI", "analysis", 2.00, 0.45),
     "wa_extract": ("WhatsApp AI extract", "extract", 0.50, 0.20),
     "flow_builder": ("AI flow builder", "flow", 2.00, 0.80),
+    "resume_score": ("AI resume score", "resume", 1.00, 0.15),
+    "resume_import": ("AI resume import", "resume", 1.50, 0.25),
+    "screening_ai": ("AI screening review", "review", 0.50, 0.10),
+    "screen_questions": ("AI screening questions", "set", 0.50, 0.10),
+    "acct_order": ("AI Accounts: order read", "order", 1.00, 0.15),
 }
 
 # Gemini Developer API, paid tier, USD per 1M tokens: [input (text/image/audio), output incl. thinking].

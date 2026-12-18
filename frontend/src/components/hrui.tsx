@@ -46,7 +46,7 @@ export function Punch({ at, place, auto }: { at: string | null | undefined; plac
 
 export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: [T, ReactNode][]; value: T; onChange: (t: T) => void }) {
   return (
-    <div className="mb-6 flex w-fit max-w-full gap-1 overflow-x-auto rounded-2xl bg-white/80 p-1.5 shadow-card ring-1 ring-stone-200/70" role="tablist">
+    <div className="mb-6 flex w-fit max-w-full gap-1 overflow-x-auto rounded-xl bg-stone-200/60 p-1" role="tablist">
       {tabs.map(([k, label]) => (
         <button
           key={k}
@@ -54,8 +54,8 @@ export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: [T, Re
           aria-selected={value === k}
           onClick={() => onChange(k)}
           className={cn(
-            "key3d flex items-center gap-1.5 whitespace-nowrap rounded-xl px-4 py-2 text-sm font-semibold",
-            value === k ? "bg-qorvex text-white shadow-[0_6px_14px_-6px_rgb(3_45_35/0.6),inset_0_1px_0_rgb(255_255_255/0.12)]" : "text-stone-600 hover:bg-brand-50 hover:text-brand-800",
+            "flex items-center gap-1.5 whitespace-nowrap rounded-lg px-4 py-1.5 text-sm font-semibold transition",
+            value === k ? "bg-white text-stone-900 shadow-[0_1px_3px_rgb(16_24_40/0.12)]" : "text-stone-500 hover:text-stone-900",
           )}
         >
           {label}
@@ -136,9 +136,9 @@ export function TimelineList({ entries }: { entries: TimelineEntry[] }) {
 
 export function Seg<T extends string>({ value, options, onChange }: { value: T; options: [T, string][]; onChange: (v: T) => void }) {
   return (
-    <div className="inline-flex gap-0.5 rounded-xl bg-white p-1 shadow-card ring-1 ring-stone-200/70">
+    <div className="inline-flex gap-0.5 rounded-xl bg-stone-200/60 p-1">
       {options.map(([k, l]) => (
-        <button key={k} onClick={() => onChange(k)} className={cn("rounded-lg px-3 py-1.5 text-xs font-semibold transition", value === k ? "bg-qorvex text-white shadow-sm shadow-brand-950/30" : "text-stone-600 hover:bg-brand-50 hover:text-brand-800")}>
+        <button key={k} onClick={() => onChange(k)} className={cn("rounded-lg px-3 py-1.5 text-xs font-semibold transition", value === k ? "bg-white text-stone-900 shadow-[0_1px_3px_rgb(16_24_40/0.12)]" : "text-stone-500 hover:text-stone-900")}>
           {l}
         </button>
       ))}

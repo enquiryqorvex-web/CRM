@@ -4,6 +4,7 @@
     python -m app.seed --reset    # drop everything and recreate
 
 Login: admin@qorvex.demo / manager@qorvex.demo / priya@qorvex.demo  — password: Qorvex@123
+Super admin (local dev): superadmin@gmail.com / Superadmin@123 (also the owner portal login when INITIAL_OWNER_* is set)
 """
 
 import random
@@ -17,6 +18,7 @@ from app.models import Activity, ActivityType, Attendance, CallOutcome, Departme
 from app.services import compute_score
 
 PASSWORD = "Qorvex@123"
+SUPER_EMAIL, SUPER_PASSWORD = "superadmin@gmail.com", "Superadmin@123"  # local dev super admin
 FIRST = ["Arun", "Karthik", "Priya", "Divya", "Suresh", "Lakshmi", "Vignesh", "Meena", "Rajesh", "Anitha", "Senthil",
          "Kavya", "Prakash", "Revathi", "Ganesh", "Deepa", "Murali", "Sangeetha", "Harish", "Nithya", "Bala", "Swathi",
          "Ramesh", "Janani", "Dinesh", "Keerthana", "Saravanan", "Pooja", "Manoj", "Sowmya", "Ashwin", "Gayathri",
@@ -335,5 +337,19 @@ def seed_hr(db, org, admin, manager, reps, now) -> None:
             db.add(a)
 
 
+def seed_super_admin() -> None:
+    """Local dev only (CLI): an admin login in the demo org. Kept out of seed() so tests see the plain demo team."""
+    with SessionLocal() as db:
+        if db.query(User).filter(User.email == SUPER_EMAIL).first():
+            return
+        org = db.query(Organization).filter(Organization.name == "Sunrise Realty").first()
+        if not org:
+            return
+        db.add(User(org_id=org.id, name="Super Admin", email=SUPER_EMAIL, role=Role.admin, password_hash=hash_password(SUPER_PASSWORD)))
+        db.commit()
+        print(f"Super admin: {SUPER_EMAIL} / {SUPER_PASSWORD}")
+
+
 if __name__ == "__main__":
     seed(reset="--reset" in sys.argv)
+    seed_super_admin()

@@ -1,12 +1,14 @@
 /* Create or edit a job opening, including its interview plan (rounds + questions) which drives the "next step" hints. */
 import { useState } from "react";
-import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Lightbulb, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Toggle } from "@/components/hrui";
 import { Modal } from "@/components/ui";
 import { errorMessage } from "@/lib/api";
 import { cn } from "@/lib/format";
-import { EMPLOYMENT_LABEL, JOB_STATUS_LABEL, MODE_LABEL, WORK_MODE_LABEL, useHiringAction, type IMode, type Job, type JobStatus, type Round } from "@/lib/hiring";
+import {
+  EMPLOYMENT_LABEL, JOB_STATUS_LABEL, MODE_LABEL, WORK_MODE_LABEL, useHiringAction, useHiringMeta, useRecruitClients, type IMode, type Job, type JobStatus, type Round,
+} from "@/lib/hiring";
 import { useUsers } from "@/lib/queries";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
@@ -26,6 +28,10 @@ export function JobModal({ job, onClose }: { job?: Job; onClose: () => void }) {
   const users = useUsers();
   const deps = useQuery({ queryKey: ["hr", "departments"], queryFn: async () => (await api.get<{ id: number; name: string }[]>("/api/hr/departments")).data });
   const act = useHiringAction();
+  const meta = useHiringMeta();
+  const agency = !!meta.data?.agency_mode;
+  const clients = useRecruitClients(agency);
+  const [suggesting, setSuggesting] = useState(false);
   const [f, setF] = useState({
     title: job?.title ?? "", department_id: job?.department_id ?? null, location: job?.location ?? "", employment_type: job?.employment_type ?? "full_time",
     work_mode: job?.work_mode ?? "onsite", exp_min: job?.exp_min?.toString() ?? "", exp_max: job?.exp_max?.toString() ?? "",
@@ -33,7 +39,21 @@ export function JobModal({ job, onClose }: { job?: Job; onClose: () => void }) {
     openings: job?.openings ?? 1, description: job?.description ?? "", skills: (job?.skills ?? []).join(", "), status: (job?.status ?? "open") as JobStatus,
     hiring_manager_id: job?.hiring_manager_id ?? null, closing_date: job?.closing_date ?? "",
     is_public: job?.is_public ?? true, self_book: job?.self_book ?? false, booking_panel_ids: job?.booking_panel_ids ?? ([] as number[]),
+    ai_auto: job?.ai_auto ?? true, screening_questions: (job?.screening_questions ?? []).join("\n"), client_id: job?.client_id ?? null,
   });
+  async function suggest() {
+    if (!job) return;
+    setSuggesting(true);
+    try {
+      const r = await api.post<{ questions: string[] }>(`/api/hiring/jobs/${job.id}/ai-questions`);
+      const have = f.screening_questions.split("\n").map((q) => q.trim()).filter(Boolean);
+      set("screening_questions", [...have, ...r.data.questions.filter((q) => !have.includes(q))].slice(0, 10).join("\n"));
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setSuggesting(false);
+    }
+  }
   const [rounds, setRounds] = useState<Round[]>(job?.rounds?.length ? job.rounds : job ? [] : STARTER);
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF({ ...f, [k]: v });
   const setRound = (i: number, r: Partial<Round>) => setRounds(rounds.map((x, j) => (j === i ? { ...x, ...r } : x)));
@@ -49,6 +69,7 @@ export function JobModal({ job, onClose }: { job?: Job; onClose: () => void }) {
       ...f, location: f.location.trim() || null, exp_min: num(f.exp_min), exp_max: num(f.exp_max),
       salary_min: num(f.salary_min) != null ? num(f.salary_min)! * 100000 : null, salary_max: num(f.salary_max) != null ? num(f.salary_max)! * 100000 : null,
       skills: f.skills.split(",").map((s) => s.trim()).filter(Boolean), closing_date: f.closing_date || null,
+      screening_questions: f.screening_questions.split("\n").map((q) => q.trim()).filter(Boolean).slice(0, 10),
       rounds: rounds.filter((r) => r.name.trim()).map((r) => ({ ...r, name: r.name.trim(), questions: r.questions.map((q) => q.trim()).filter(Boolean) })),
     };
     if (f.self_book && !f.booking_panel_ids.length) return toast.error("Pick who interviews the candidates who book their own time");
@@ -69,6 +90,15 @@ export function JobModal({ job, onClose }: { job?: Job; onClose: () => void }) {
             <label className="label" htmlFor="j-title">Job title</label>
             <input id="j-title" className="input" required minLength={2} maxLength={150} value={f.title} onChange={(e) => set("title", e.target.value)} placeholder="e.g. Sales Executive" />
           </div>
+          {agency && (
+            <div className="sm:col-span-2">
+              <label className="label" htmlFor="j-client">Hiring for (client)</label>
+              <select id="j-client" className="input" value={f.client_id ?? ""} onChange={(e) => set("client_id", e.target.value ? Number(e.target.value) : null)}>
+                <option value="">Our own company</option>
+                {clients.data?.filter((c) => c.active || c.id === f.client_id).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </div>
+          )}
           <div>
             <label className="label" htmlFor="j-dep">Department</label>
             <select id="j-dep" className="input" value={f.department_id ?? ""} onChange={(e) => set("department_id", e.target.value ? Number(e.target.value) : null)}>
@@ -174,6 +204,21 @@ export function JobModal({ job, onClose }: { job?: Job; onClose: () => void }) {
               </div>
             ))}
             {!rounds.length && <p className="rounded-xl border border-dashed border-stone-300 p-4 text-center text-xs text-stone-500">No plan. You can still book any round you like.</p>}
+          </div>
+        </div>
+
+        <div className="space-y-3 rounded-2xl border border-stone-200 p-4">
+          <p className="text-sm font-bold text-stone-900">AI Recruitment</p>
+          <Toggle checked={f.ai_auto} onChange={(v) => set("ai_auto", v)} label="AI scores every new applicant against this job"
+            hint="0–100 match with the reason, strengths and gaps. Advice only: nobody is rejected automatically." />
+          <div>
+            <div className="flex items-end justify-between gap-2">
+              <label className="label" htmlFor="j-screen">Your screening questions (one per line, up to 10)</label>
+              {job && <button type="button" className="btn-ghost mb-1 px-2 py-1 text-xs" onClick={suggest} disabled={suggesting}><Lightbulb className="size-3.5" /> {suggesting ? "Thinking…" : "Suggest from the job"}</button>}
+            </div>
+            <textarea id="j-screen" className="input min-h-20 text-sm" value={f.screening_questions} onChange={(e) => set("screening_questions", e.target.value)}
+              placeholder={"Have you sold to retail shops before?\nDo you have a two-wheeler and licence?"} />
+            <p className="mt-1 text-[11px] text-stone-400">Salary, notice period, city and experience are always asked. Candidates answer from a link on WhatsApp or email.</p>
           </div>
         </div>
 

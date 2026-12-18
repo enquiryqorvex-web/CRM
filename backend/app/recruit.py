@@ -36,6 +36,12 @@ class RecruitSettings(BaseModel):
     buffer_min: int = Field(15, ge=0, le=60)  # gap kept free before/after an interviewer's other interviews
     email_candidate: bool = True  # send invites/updates to the candidate by default
     email_panel: bool = True
+    # AI Recruitment
+    ai_reminders: bool = True  # email candidates 24 h and 2 h before their interview
+    ai_noshow_followup: bool = True  # missed interview: email a pick-a-new-time link (once)
+    agency_mode: bool = False  # hiring for client companies (staffing / placement agency)
+    minutes_per_resume: int = Field(6, ge=1, le=60)  # for the "time saved" estimate
+    minutes_per_screen_call: int = Field(10, ge=1, le=60)
 
 
 def settings_for(org: Organization) -> RecruitSettings:

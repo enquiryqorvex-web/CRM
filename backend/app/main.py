@@ -19,6 +19,8 @@ from app.api import integrations
 from app.api import duplicates, phone, planning, recovery, silent, telephony, tickets, whatsapp
 from app.api import health as health_api
 from app.api import recruit
+from app.api import recruit_ai as recruit_ai_api
+from app.api import accounts as accounts_api
 from app.core.config import get_settings
 from app.core.database import ensure_schema
 from app.monitoring import hr_loop
@@ -76,12 +78,17 @@ async def lifespan(_: FastAPI):
     start_email_worker(stop)  # scheduled / paused email broadcasts
     # Every minute: close forgotten check-outs and verify live monitoring streams.
     job = asyncio.create_task(hr_loop()) if get_settings().background_jobs else None
+    # AI Recruitment: score new applicants, interview reminders, missed-interview follow-ups.
+    from app.recruit_ai import recruit_loop
+
+    hire_job = asyncio.create_task(recruit_loop()) if get_settings().background_jobs else None
     yield
     stop.set()
-    if job:
-        job.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await job
+    for t in (job, hire_job):
+        if t:
+            t.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await t
 
 
 settings = get_settings()
@@ -95,7 +102,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-for r in (auth.router, leads.router, tasks.router, insights.router, calls.router, research.router, copilot.router, reports.router, live.router, owner.router, org_settings.router, hr.router, attendance.router, monitoring.router, whatsapp.router, phone.router, telephony.router, tickets.router, tickets.owner_router, email_api.router, email_api.lead_router, email_broadcast.router, email_broadcast.public_router, invoices.router, invoices.billing_router, agreements.router, agreements.public_router, sla_api.router, integrations.router, integrations.capture_router, silent.router, planning.router, recovery.router, duplicates.router, health_api.router, recruit.router, careers.router, careers.public_router):
+for r in (auth.router, leads.router, tasks.router, insights.router, calls.router, research.router, copilot.router, reports.router, live.router, owner.router, org_settings.router, hr.router, attendance.router, monitoring.router, whatsapp.router, phone.router, telephony.router, tickets.router, tickets.owner_router, email_api.router, email_api.lead_router, email_broadcast.router, email_broadcast.public_router, invoices.router, invoices.billing_router, agreements.router, agreements.public_router, sla_api.router, integrations.router, integrations.capture_router, silent.router, planning.router, recovery.router, duplicates.router, health_api.router, recruit.router, recruit_ai_api.router, recruit_ai_api.public_router, accounts_api.router, careers.router, careers.public_router):
     app.include_router(r)
 
 
