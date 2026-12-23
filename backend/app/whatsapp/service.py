@@ -218,8 +218,12 @@ def _text_of(msg: dict) -> tuple[str, str]:
 def ingest_inbound(db: Session, acc: WaAccount, wa_id: str, name: str | None, text: str, *, mtype: str = "text",
                    wamid: str | None = None, at: datetime | None = None, media_id: str | None = None,
                    media_mime: str | None = None, voice_jobs: list[tuple[int, bool]] | None = None,
+                   order_jobs: list[int] | None = None,
                    handoffs: list[tuple[int, str, str | None]] | None = None) -> tuple[WaConversation, bool]:
     """Store a customer message. Returns (conversation, should_auto_reply).
+
+    A dealer's order (their number is a customer in AI Accounts, and the message reads like an order) goes to AI Accounts
+    instead of the bots: its message id is added to `order_jobs` (or read right away when no list is given).
 
     A voice note (type audio) never asks for an immediate reply: it is queued in `voice_jobs` as
     (message id, reply afterwards) so it is transcribed first and the bots answer what the customer said.
@@ -247,8 +251,12 @@ def ingest_inbound(db: Session, acc: WaAccount, wa_id: str, name: str | None, te
     )
     if rec:
         rec.status = "replied"
-    # Lead link / auto-create
-    if not conv.lead_id and acc.auto_create_leads:
+    from app import accounts_wa
+
+    dealer = accounts_wa.dealer_for(db, acc.org_id, wa_id)
+    order = bool(dealer and mtype == "text" and accounts_wa.is_order(db, db.get(Organization, acc.org_id), dealer, text))
+    # Lead link / auto-create (dealers are customers already, not leads)
+    if not conv.lead_id and acc.auto_create_leads and not dealer:
         create_lead_from_conv(db, conv)
     if conv.lead_id:
         lead = db.get(Lead, conv.lead_id)
@@ -263,6 +271,12 @@ def ingest_inbound(db: Session, acc: WaAccount, wa_id: str, name: str | None, te
         handoffs.append((conv.id, why, mtype))
     db.commit()
     MetaClient(acc).mark_read(wamid or "")
+    if order:
+        if order_jobs is not None:
+            order_jobs.append(msg.id)
+        else:
+            accounts_wa.capture(msg.id)
+        return conv, False
     bots = acc.assistant_enabled or conv.flow_id or _has_live_flows(db, acc.org_id) or button_action(db, conv, text) is not None
     reply = bool(bots and not conv.bot_paused and not conv.needs_human and mtype != "reaction")
     if voice is not None:
@@ -301,9 +315,10 @@ def button_action(db: Session, conv: WaConversation, text: str | None) -> dict |
 
 
 def handle_webhook(db: Session, payload: dict, voice_jobs: list[tuple[int, bool]] | None = None,
-                   handoffs: list[tuple[int, str, str | None]] | None = None) -> list[int]:
+                   order_jobs: list[int] | None = None, handoffs: list[tuple[int, str, str | None]] | None = None) -> list[int]:
     """Process a Meta webhook body. Returns conversation ids the assistant should answer.
-    Voice notes to transcribe are added to `voice_jobs` as (message id, reply afterwards), hand-offs to `handoffs`."""
+    Voice notes to transcribe are added to `voice_jobs` as (message id, reply afterwards); dealers' orders to `order_jobs`;
+    hand-offs to `handoffs`."""
     to_answer: list[int] = []
     for entry in payload.get("entry", []):
         for change in entry.get("changes", []):
@@ -323,7 +338,7 @@ def handle_webhook(db: Session, payload: dict, voice_jobs: list[tuple[int, bool]
                 media = msg.get(mtype) if mtype in ("image", "video", "document", "audio", "sticker") else None
                 conv, reply = ingest_inbound(db, acc, wa_id, names.get(wa_id), text, mtype=mtype, wamid=msg.get("id"), at=ts,
                                              media_id=(media or {}).get("id"), media_mime=(media or {}).get("mime_type"),
-                                             voice_jobs=voice_jobs, handoffs=handoffs)
+                                             voice_jobs=voice_jobs, order_jobs=order_jobs, handoffs=handoffs)
                 if reply and conv:
                     to_answer.append(conv.id)
             for st in v.get("statuses", []):

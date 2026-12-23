@@ -3,23 +3,27 @@
    The screen is a desk, not a set of tabs: paste an order on top, the queue on the left, and the dealer's message next to the
    bill the AI made from it. Anything the AI isn't sure about becomes a plain question with one-tap answers. When nothing is
    left to ask, the only button is Approve, and the next order opens. Items, parties, memory and settings live in Setup. */
-import { ArrowRight, BookOpenCheck, Check, CheckCircle2, ChevronRight, Download, HelpCircle, History, Inbox, MessageSquareText, Package, Pencil, Plus, Settings, Trash2, Upload, Users, X } from "lucide-react";
+import { ArrowRight, BookOpenCheck, Cable, Check, CheckCircle2, ChevronRight, Copy, Download, HelpCircle, History, Inbox, KeyRound, MessageCircle, MessageSquareText, Package, Pencil, Plus, RefreshCw, RotateCcw, Settings, Trash2, Unplug, Upload, Users, X } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Toggle } from "@/components/hrui";
 import { EmptyState, Modal, PageHeader, Spinner } from "@/components/ui";
 import {
-  ACTION_LABEL, SOURCE_LABEL, downloadAcctTemplate, useAcctAction, useAcctItems, useAcctMemory, useAcctMeta, useAcctParties, useAcctSummary, useDraft, useDrafts,
-  type AcctItem, type AcctParty, type AcctSettings, type Draft, type DraftFull, type DraftLine,
+  ACTION_LABEL, SOURCE_LABEL, downloadAcctTemplate, downloadTallyBridge, useAcctAction, useAcctItems, useAcctMemory, useAcctMeta, useAcctParties, useAcctSummary, useDraft, useDrafts,
+  useTallyStatus, type AcctItem, type AcctParty, type AcctSettings, type Draft, type DraftFull, type DraftLine, type DraftStatus,
 } from "@/lib/accounts";
 import { api, errorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { cn, dateTime, inr, relTime } from "@/lib/format";
 import { useUsers } from "@/lib/queries";
 
-type SetupTab = "items" | "parties" | "memory" | "settings";
+type SetupTab = "tally" | "items" | "parties" | "memory" | "settings";
 const rs = (n: number | null | undefined) => (n == null ? "—" : "₹" + n.toLocaleString("en-IN", { maximumFractionDigits: 2 }));
+const DOT: Partial<Record<DraftStatus, string>> = {
+  ready: "bg-emerald-400", needs_review: "bg-amber-400", approved: "bg-sky-400", posting: "bg-sky-400", posted: "bg-brand-500", failed: "bg-rose-500",
+};
+const TALLY_WORD: Partial<Record<DraftStatus, string>> = { approved: "waiting", posting: "sending", posted: "in Tally", failed: "Tally said no" };
 const typing = () => { const t = document.activeElement?.tagName; return t === "INPUT" || t === "TEXTAREA" || t === "SELECT"; };
 
 export default function AiAccounts() {
@@ -66,12 +70,14 @@ export default function AiAccounts() {
     <div>
       <PageHeader
         title="AI Accounts"
-        actions={<button className="btn-outline" onClick={() => setSetup("items")}><Settings className="size-4" /> Setup</button>}
+        actions={<><TallyPill onClick={() => setSetup("tally")} /><button className="btn-outline" onClick={() => setSetup("items")}><Settings className="size-4" /> Setup</button></>}
       />
       {s && (
         <div className="-mt-3 mb-4 flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-stone-500">
           <span><b className="text-stone-800">{s.approved_today}</b> approved today{s.approved_today_value ? ` · ${inr(s.approved_today_value)}` : ""}</span>
           <span><b className="text-stone-800">{s.waiting_for_tally}</b> waiting for Tally</span>
+          {s.in_tally_today > 0 && <span><b className="text-stone-800">{s.in_tally_today}</b> in Tally today</span>}
+          {s.tally_failed > 0 && <button className="font-semibold text-rose-600 hover:underline" onClick={() => setView("done")}>{s.tally_failed} turned down by Tally</button>}
         </div>
       )}
 
@@ -167,11 +173,14 @@ function Queue({ view, setView, rows, loading, sel, onSel }: { view: "todo" | "d
     return (
       <button onClick={() => onSel(d.id)} className={cn("flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition",
         d.id === sel ? "bg-qorvex text-white shadow-md" : "hover:bg-stone-100")}>
-        <span className={cn("size-2.5 shrink-0 rounded-full", d.status === "ready" ? "bg-emerald-400" : d.status === "needs_review" ? "bg-amber-400" : "bg-sky-400")} />
+        <span className={cn("size-2.5 shrink-0 rounded-full", DOT[d.status] ?? "bg-sky-400", d.status === "posting" && "animate-pulse")} />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-semibold">{d.party?.name ?? d.party_text ?? "Unknown customer"}</span>
+          <span className="flex items-center gap-1.5 truncate text-sm font-semibold">
+            {d.source === "whatsapp" && <MessageCircle className={cn("size-3.5 shrink-0", d.id === sel ? "text-emerald-300" : "text-emerald-600")} aria-label="WhatsApp" />}
+            <span className="truncate">{d.party?.name ?? d.party_text ?? "Unknown customer"}</span>
+          </span>
           <span className={cn("block truncate text-[11px]", d.id === sel ? "text-white/60" : "text-stone-400")}>
-            {view === "done" ? `${d.code} · ${relTime(d.approved_at)}` : d.status === "ready" ? `${d.code} · ready` : `${d.code} · ${qs} to check`}
+            {view === "done" ? `${d.code} · ${TALLY_WORD[d.status] ?? relTime(d.approved_at)}` : d.status === "ready" ? `${d.code} · ready` : `${d.code} · ${qs} to check`}
           </span>
         </span>
         <span className="text-sm font-bold">{inr(d.total)}</span>
@@ -330,7 +339,19 @@ function Desk({ id }: { id: number }) {
 
       {!open && (
         <div className="border-t border-stone-100 bg-stone-50/60 px-5 py-3 text-sm text-stone-600">
-          {d.approved_by && <p><Check className="mr-1 inline size-4 text-emerald-600" />Approved by <b>{d.approved_by}</b> · {dateTime(d.approved_at)}{d.status === "approved" && " · waiting for Tally"}</p>}
+          {d.approved_by && <p><Check className="mr-1 inline size-4 text-emerald-600" />Approved by <b>{d.approved_by}</b> · {dateTime(d.approved_at)}
+            {d.status === "approved" && " · waiting for Tally"}{d.status === "posting" && " · sending to Tally"}
+            {d.status === "posted" && <> · <b className="text-brand-700">in Tally</b>{d.tally_voucher_no && ` as voucher ${d.tally_voucher_no}`}{d.posted_at && ` · ${dateTime(d.posted_at)}`}</>}</p>}
+          {d.approved_by && d.confirm_status && <Confirmation d={d} />}
+          {d.status === "failed" && (
+            <div className="mt-2 flex flex-wrap items-center gap-3 rounded-xl bg-rose-50 px-4 py-3 ring-1 ring-rose-200">
+              <p className="min-w-0 flex-1 text-rose-800"><b>Tally said:</b> {d.error}</p>
+              <button className="btn-primary py-1.5 text-xs" disabled={act.isPending}
+                onClick={() => act.mutate({ method: "post", url: `/api/accounts/tally/drafts/${d.id}/retry` }, { onSuccess: () => toast.success("Sending to Tally again"), onError: (e) => toast.error(errorMessage(e)) })}>
+                <RotateCcw className="size-3.5" /> Send again
+              </button>
+            </div>
+          )}
           {d.reject_reason && <p><X className="mr-1 inline size-4 text-rose-600" />Rejected: {d.reject_reason}</p>}
         </div>
       )}
@@ -352,7 +373,8 @@ function StatusChip({ d, questions }: { d: DraftFull; questions: number }) {
   if (d.status === "approved") return <Chip cls="bg-sky-50 text-sky-700 ring-sky-200"><Check className="size-3.5" />Approved</Chip>;
   if (d.status === "posted") return <Chip cls="bg-brand-50 text-brand-700 ring-brand-200"><Check className="size-3.5" />In Tally</Chip>;
   if (d.status === "rejected") return <Chip cls="bg-stone-100 text-stone-600 ring-stone-200">Rejected</Chip>;
-  if (d.status === "failed") return <Chip cls="bg-rose-50 text-rose-700 ring-rose-200">Tally failed</Chip>;
+  if (d.status === "posting") return <Chip cls="bg-sky-50 text-sky-700 ring-sky-200"><RefreshCw className="size-3.5 animate-spin" />Sending</Chip>;
+  if (d.status === "failed") return <Chip cls="bg-rose-50 text-rose-700 ring-rose-200">Tally said no</Chip>;
   return questions ? <Chip cls="bg-amber-50 text-amber-800 ring-amber-200"><HelpCircle className="size-3.5" />{questions} to check</Chip>
     : <Chip cls="bg-emerald-50 text-emerald-700 ring-emerald-200"><CheckCircle2 className="size-3.5" />Ready</Chip>;
 }
@@ -402,7 +424,9 @@ function Message({ d }: { d: DraftFull }) {
   }, [d.raw_text, d.lines]);
   return (
     <div className="border-b border-stone-100 bg-[#efeae2]/60 p-5 md:border-r md:border-b-0">
-      <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-stone-500">Order</p>
+      <p className="mb-2 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-stone-500">
+        {d.source === "whatsapp" ? <><MessageCircle className="size-3.5 text-emerald-600" />WhatsApp{d.sender && <span className="font-semibold normal-case tracking-normal text-stone-400">· +{d.sender}</span>}</> : "Order"}
+      </p>
       <div className="relative max-w-full rounded-2xl rounded-tl-sm bg-white p-3.5 text-sm leading-relaxed text-stone-800 shadow-sm">
         {marks.map((m, i) => (
           <p key={i} className={cn("min-h-[1.4em] break-words", m.n && "rounded-md bg-emerald-50/80 -mx-1 px-1")}>
@@ -480,6 +504,7 @@ function SetupDrawer({ tab, onTab, onClose, isManager, settings }: { tab: SetupT
     return () => window.removeEventListener("keydown", on);
   }, [onClose]);
   const tabs: [SetupTab, ReactNode, string][] = [
+    ["tally", <Cable className="size-4" />, "Tally"],
     ["items", <Package className="size-4" />, "Items"],
     ["parties", <Users className="size-4" />, "Parties"],
     ["memory", <History className="size-4" />, "Saved matches"],
@@ -501,6 +526,7 @@ function SetupDrawer({ tab, onTab, onClose, isManager, settings }: { tab: SetupT
           ))}
         </div>
         <div className="flex-1 overflow-y-auto p-6">
+          {tab === "tally" && <TallyTab isManager={isManager} />}
           {tab === "items" && <ItemsTab />}
           {tab === "parties" && <PartiesTab />}
           {tab === "memory" && <MemoryTab />}
@@ -727,13 +753,21 @@ function SettingsTab({ initial }: { initial: AcctSettings }) {
         {T("our_state", "Your GST state")}
         {T("tally_company", "Company name in Tally")}
         <Toggle checked={f.rates_include_gst} onChange={(v) => setF({ ...f, rates_include_gst: v })} label="Item rates include GST" />
-        <Toggle checked={f.confirm_to_dealer} onChange={(v) => setF({ ...f, confirm_to_dealer: v })} label="Send confirmation to dealer" />
       </div>
       <div className="card space-y-4 p-5">
         <p className="font-semibold text-stone-800">Tally ledgers</p>
         <div className="grid grid-cols-2 gap-3">
-          {T("sales_voucher_type", "Voucher type")}{T("sales_ledger", "Sales ledger")}{T("cgst_ledger", "CGST ledger")}{T("sgst_ledger", "SGST ledger")}{T("igst_ledger", "IGST ledger")}
+          {T("sales_voucher_type", "Voucher type")}{T("sales_ledger", "Sales ledger")}{T("cgst_ledger", "CGST ledger")}{T("sgst_ledger", "SGST ledger")}{T("igst_ledger", "IGST ledger")}{T("godown", "Godown")}
         </div>
+      </div>
+      <div className="card space-y-4 p-5 lg:col-span-2">
+        <p className="flex items-center gap-2 font-semibold text-stone-800"><MessageCircle className="size-4 text-emerald-600" />WhatsApp</p>
+        <div className="grid gap-4 md:grid-cols-3">
+          <Toggle checked={f.wa_orders} onChange={(v) => setF({ ...f, wa_orders: v })} label="Take dealers' orders" />
+          <Toggle checked={f.wa_ack} onChange={(v) => setF({ ...f, wa_ack: v })} label="Reply “order received”" />
+          <Toggle checked={f.confirm_to_dealer} onChange={(v) => setF({ ...f, confirm_to_dealer: v })} label="Send the confirmed bill" />
+        </div>
+        <div className="max-w-sm">{T("confirm_template", "Template after 24 hours", "Approved template with {{1}} order no. and {{2}} total")}</div>
       </div>
       <div className="card space-y-3 p-5 lg:col-span-2">
         <p className="font-semibold text-stone-800">Accounts staff</p>
@@ -750,6 +784,155 @@ function SettingsTab({ initial }: { initial: AcctSettings }) {
         </div>
       </div>
       <div className="lg:col-span-2 flex justify-end"><button className="btn-primary" disabled={act.isPending} onClick={save}>Save settings</button></div>
+    </div>
+  );
+}
+
+function Confirmation({ d }: { d: DraftFull }) {
+  const act = useAcctAction();
+  const st = d.confirm_status ?? "";
+  if (st === "sent") return <p className="mt-1 flex items-center gap-1.5 text-emerald-700"><MessageCircle className="size-4" />Confirmed bill sent to the dealer on WhatsApp</p>;
+  if (st === "no_chat") return <p className="mt-1 flex items-center gap-1.5 text-stone-400"><MessageCircle className="size-4" />No WhatsApp chat with this dealer</p>;
+  return (
+    <p className="mt-1 flex flex-wrap items-center gap-2 text-amber-800">
+      <MessageCircle className="size-4" />Not sent on WhatsApp: {st.replace(/^failed:\s*/, "")}
+      <button className="font-semibold text-brand-700 hover:underline" disabled={act.isPending}
+        onClick={() => act.mutate({ method: "post", url: `/api/accounts/drafts/${d.id}/confirm` }, { onSuccess: () => toast.success("Sent to the dealer"), onError: (e) => toast.error(errorMessage(e)) })}>
+        Send again
+      </button>
+    </p>
+  );
+}
+
+// ================================================================ Tally
+function TallyPill({ onClick }: { onClick: () => void }) {
+  const s = useTallyStatus().data;
+  if (!s) return null;
+  const [dot, text] = !s.connected ? ["bg-stone-300", "Connect Tally"] : !s.online ? ["bg-stone-400", "Tally offline"]
+    : !s.tally_ok ? ["bg-amber-400", "Tally closed"] : ["bg-emerald-500", "Tally"];
+  return (
+    <button className="btn-outline" onClick={onClick} title="Tally connection">
+      <span className={cn("size-2 rounded-full", dot, s.online && s.tally_ok && "shadow-[0_0_0_3px_rgb(16_185_129/0.2)]")} />{text}
+      {s.failed > 0 && <span className="rounded-full bg-rose-100 px-1.5 text-[11px] font-bold text-rose-700">{s.failed}</span>}
+    </button>
+  );
+}
+
+const TASK_WORD: Record<string, string> = { items: "Items read", parties: "Customers read", post: "Bill sent", verify: "Checked a bill" };
+
+function TallyTab({ isManager }: { isManager: boolean }) {
+  const st = useTallyStatus(true);
+  const act = useAcctAction();
+  const [key, setKey] = useState<string | null>(null);
+  const s = st.data;
+  if (!s) return <div className="grid place-items-center py-16"><Spinner /></div>;
+  const fail = (e: unknown) => toast.error(errorMessage(e));
+  const download = () => downloadTallyBridge().catch(fail);
+  const makeKey = (replace: boolean) => {
+    if (replace && !window.confirm("Make a new key? The bridge stops until you paste the new key on the Tally PC.")) return;
+    act.mutate({ method: "post", url: "/api/accounts/tally/key" }, { onSuccess: (r: { key: string }) => setKey(r.key), onError: fail });
+  };
+  const disconnect = () => {
+    if (!window.confirm("Disconnect Tally? Approved bills will wait here until you connect again.")) return;
+    act.mutate({ method: "delete", url: "/api/accounts/tally/key" }, { onSuccess: () => setKey(null), onError: fail });
+  };
+  const keyBox = key && (
+    <div className="space-y-2">
+      <div className="break-all rounded-xl bg-stone-900 px-3 py-2.5 font-mono text-[11.5px] text-emerald-300">{key}</div>
+      <div className="flex items-center gap-2">
+        <button className="btn-outline py-1.5 text-xs" onClick={() => navigator.clipboard?.writeText(key).then(() => toast.success("Key copied"))}><Copy className="size-3.5" /> Copy</button>
+        <span className="text-[11px] font-semibold text-rose-600">Shown only now</span>
+      </div>
+    </div>
+  );
+
+  if (!s.connected || !s.last_seen_at) {
+    const Step = ({ n, title, children }: { n: number; title: string; children?: ReactNode }) => (
+      <li className="tilt3d rounded-2xl border border-stone-200 bg-white p-5 shadow-card">
+        <span className="mb-3 grid size-8 place-items-center rounded-full bg-brand-600 text-sm font-bold text-white shadow-[0_6px_14px_-6px_rgb(0_154_113/0.7)]">{n}</span>
+        <p className="mb-3 font-semibold text-stone-900">{title}</p>
+        {children}
+      </li>
+    );
+    return (
+      <div className="mx-auto max-w-4xl space-y-5">
+        <div className="flex items-center gap-4">
+          <span className="fx-gem tile3d grid size-12 place-items-center rounded-2xl bg-linear-to-br from-brand-400 via-brand-500 to-brand-700 text-white"><Cable className="size-6" /></span>
+          <div>
+            <p className="text-lg font-bold text-stone-900">Connect Tally</p>
+            <p className="text-sm text-stone-500">Items, customers and dues come from Tally. Approved bills go into Tally.</p>
+          </div>
+        </div>
+        <ol className="grid gap-4 md:grid-cols-3">
+          <Step n={1} title="Download the bridge"><button className="btn-outline" onClick={download}><Download className="size-4" /> Download</button></Step>
+          <Step n={2} title="Open it on the Tally PC"><p className="text-xs leading-relaxed text-stone-500">Double-click it. Keep Tally open with its XML port 9000 on.</p></Step>
+          <Step n={3} title="Paste the key">
+            {keyBox || (!isManager ? <p className="text-xs text-stone-500">Ask your manager for the key.</p>
+              : s.connected ? <button className="btn-outline" disabled={act.isPending} onClick={() => makeKey(true)}><KeyRound className="size-4" /> New key</button>
+              : <button className="btn-primary" disabled={act.isPending} onClick={() => makeKey(false)}><KeyRound className="size-4" /> Get key</button>)}
+          </Step>
+        </ol>
+        {s.connected && (
+          <p className="flex items-center justify-center gap-2 text-sm text-stone-500"><span className="size-2 animate-pulse rounded-full bg-amber-400" />Waiting for the bridge to start…</p>
+        )}
+      </div>
+    );
+  }
+
+  const sync = s.last_sync;
+  const counts = sync?.items || sync?.parties
+    ? [sync.items && `${sync.items.added + sync.items.updated} items`, sync.parties && `${sync.parties.added + sync.parties.updated} customers`].filter(Boolean).join(" · ")
+    : null;
+  const Card = ({ label, ok, text, hint, children }: { label: string; ok: boolean | null; text: string; hint?: string | null; children?: ReactNode }) => (
+    <div className="stat-tile">
+      <p className="stat-label flex items-center gap-2"><span className={cn("size-2 rounded-full", ok == null ? "bg-stone-300" : ok ? "bg-emerald-500" : "bg-amber-400")} />{label}</p>
+      <p className="mt-2 text-lg font-bold text-stone-900">{text}</p>
+      {hint && <p className="mt-1 text-xs text-stone-500">{hint}</p>}
+      {children}
+    </div>
+  );
+  return (
+    <div className="space-y-5">
+      <div className="grid gap-4 md:grid-cols-3">
+        <Card label="Bridge" ok={!!s.online} text={s.online ? "Running" : `Last seen ${relTime(s.last_seen_at)}`} hint={s.online ? null : "Start it on the Tally PC"} />
+        <Card label="Tally" ok={s.online ? !!s.tally_ok : null} text={!s.online ? "—" : s.tally_ok ? "Open" : "Not answering"} hint={s.online && !s.tally_ok ? s.tally_error : null} />
+        <Card label="Last sync" ok={sync?.error ? false : s.last_sync_at ? true : null} text={sync?.pending || s.sync_requested ? "Syncing…" : s.last_sync_at ? relTime(s.last_sync_at) : "Not yet"}
+          hint={sync?.error ?? counts}>
+          <button className="btn-outline mt-3 py-1.5 text-xs" disabled={act.isPending || s.sync_requested}
+            onClick={() => act.mutate({ method: "post", url: "/api/accounts/tally/sync" }, { onSuccess: () => toast.success("Sync asked"), onError: fail })}>
+            <RefreshCw className={cn("size-3.5", (s.sync_requested || sync?.pending) && "animate-spin")} /> Sync now
+          </button>
+        </Card>
+      </div>
+
+      <div className="card flex flex-wrap items-center gap-x-8 gap-y-2 px-5 py-4 text-sm">
+        <span><b className="text-stone-900">{s.waiting}</b> <span className="text-stone-500">waiting</span></span>
+        <span><b className="text-stone-900">{s.posting}</b> <span className="text-stone-500">sending</span></span>
+        <span className={s.failed ? "text-rose-600" : ""}><b>{s.failed}</b> <span className={s.failed ? "" : "text-stone-500"}>turned down</span></span>
+      </div>
+
+      {keyBox && <div className="card p-5">{keyBox}</div>}
+
+      {!!s.recent?.length && (
+        <div className="card divide-y divide-stone-100">
+          {s.recent.map((r, i) => (
+            <div key={i} className="flex items-center gap-3 px-5 py-2.5 text-sm">
+              <span className={cn("size-2 rounded-full", r.status === "done" ? "bg-emerald-500" : r.status === "sent" ? "animate-pulse bg-sky-400" : "bg-rose-400")} />
+              <span className="font-medium text-stone-800">{TASK_WORD[r.kind] ?? r.kind}</span>
+              {r.error && <span className="min-w-0 flex-1 truncate text-xs text-rose-600">{r.error}</span>}
+              <span className="ml-auto text-xs text-stone-400">{relTime(r.at)}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {isManager && (
+        <div className="flex flex-wrap justify-end gap-2">
+          <button className="btn-ghost" onClick={download}><Download className="size-4" /> Bridge file</button>
+          <button className="btn-ghost" disabled={act.isPending} onClick={() => makeKey(true)}><KeyRound className="size-4" /> New key</button>
+          <button className="btn-ghost text-rose-600 hover:bg-rose-50" disabled={act.isPending} onClick={disconnect}><Unplug className="size-4" /> Disconnect</button>
+        </div>
+      )}
     </div>
   );
 }

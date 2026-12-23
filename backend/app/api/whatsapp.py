@@ -15,6 +15,7 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 
+from app import accounts_wa
 from app.ai import billing
 from app.ai.llm import AIError
 from app.ai.service import run_ai
@@ -182,10 +183,13 @@ async def receive_webhook(request: Request, bg: BackgroundTasks, db: DB, x_hub_s
                 raise HTTPException(403, "Bad signature")
     voice_jobs: list[tuple[int, bool]] = []
     handoffs: list[tuple[int, str, str | None]] = []
-    for conv_id in svc.handle_webhook(db, payload, voice_jobs, handoffs):
+    order_jobs: list[int] = []
+    for conv_id in svc.handle_webhook(db, payload, voice_jobs, order_jobs=order_jobs, handoffs=handoffs):
         bg.add_task(svc.assistant_reply, conv_id)
     for msg_id, reply in voice_jobs:
         bg.add_task(wvoice.process, msg_id, reply)
+    for msg_id in order_jobs:  # dealers' orders → AI Accounts (reading may take a few seconds: not inside Meta's request)
+        bg.add_task(accounts_wa.capture, msg_id)
     for conv_id, reason, mtype in handoffs:
         bg.add_task(handoff.run, conv_id, reason, mtype)
     return {"ok": True}
@@ -457,9 +461,12 @@ def simulate_incoming(body: SimulateIn, bg: BackgroundTasks, db: DB, user: Curre
     if not wa:
         raise HTTPException(422, "Enter a valid mobile number")
     jobs: list[tuple[int, str, str | None]] = []
-    c, reply = svc.ingest_inbound(db, acc, wa, body.name, body.text.strip(), handoffs=jobs)
+    order_jobs: list[int] = []
+    c, reply = svc.ingest_inbound(db, acc, wa, body.name, body.text.strip(), handoffs=jobs, order_jobs=order_jobs)
     if reply:
         bg.add_task(svc.assistant_reply, c.id)
+    for msg_id in order_jobs:
+        bg.add_task(accounts_wa.capture, msg_id)
     for conv_id, reason, mtype in jobs:
         bg.add_task(handoff.run, conv_id, reason, mtype)
     return _conv_out(c)

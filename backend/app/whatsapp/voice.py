@@ -212,6 +212,16 @@ def process(msg_id: int, reply: bool = False) -> None:
         m.voice = {**m.voice, "transcript": transcript, "duration": duration, "engine": engine}
         db.commit()
 
+        # a dealer saying their order: it goes to AI Accounts, and the bots stay quiet
+        from app import accounts_wa
+
+        dealer = accounts_wa.dealer_for(db, m.org_id, conv.wa_id) if conv else None
+        if dealer and accounts_wa.capture(m.id):
+            db.refresh(m)
+            m.voice = {**m.voice, "status": "done", "error": None, "order": True, "summary": "Order sent to AI Accounts"}
+            db.commit()
+            return
+
         # 3. insight
         lead = db.get(Lead, conv.lead_id) if conv and conv.lead_id else None
         try:
@@ -229,7 +239,7 @@ def process(msg_id: int, reply: bool = False) -> None:
 
         # 4. CRM: fill empty lead fields, timeline, hand-off, hot tag
         applied: list[str] = []
-        if conv and lead is None and acc.auto_create_leads:
+        if conv and lead is None and acc.auto_create_leads and not dealer:
             lead = svc.create_lead_from_conv(db, conv)
         if lead:
             if acc.auto_fill_leads and captured:

@@ -8,12 +8,13 @@ import io
 from datetime import date, datetime, timedelta
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, UploadFile, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, or_, select
 
 from app import accounts as A
+from app import accounts_wa
 from app.accounts_models import OPEN_DRAFT, AcctAlias, AcctAudit, AcctDraft, AcctItem, AcctParty
 from app.ai.billing import NoCredits
 from app.ai.llm import get_llm
@@ -25,6 +26,7 @@ from app.services import org_tz
 router = APIRouter(prefix="/api/accounts", tags=["ai-accounts"])
 
 IMPORT_MAX_ROWS = 20000
+DONE = ("approved", "posting", "posted", "failed")  # approved by a person, whatever Tally did since
 
 
 def _iso(t: datetime | None) -> str | None:
@@ -388,6 +390,7 @@ def _draft_out(db, user, d: AcctDraft, full: bool = False) -> dict:
         "subtotal": d.subtotal, "tax": d.tax, "total": d.total, "confidence": d.confidence, "flags": d.flags or [],
         "line_count": len(d.lines or []), "needs": sum(1 for ln in d.lines or [] if ln.get("issue")),
         "gst_mode": mode, "approved_at": _iso(d.approved_at), "tally_voucher_no": d.tally_voucher_no, "engine": d.engine,
+        "tally_error": d.error if d.status == "failed" else None, "confirm_status": d.confirm_status,
     }
     if full:
         names = dict(db.execute(select(User.id, User.name).where(User.id.in_([x for x in (d.approved_by_id, d.created_by_id) if x]))).all())
@@ -409,7 +412,7 @@ def list_drafts(db: DB, user: CurrentUser, view: Literal["inbox", "approved", "r
     if view == "inbox":
         q = q.where(AcctDraft.status.in_(OPEN_DRAFT)).order_by(AcctDraft.status == "ready", AcctDraft.created_at)  # yellow first, oldest first
     elif view == "approved":
-        q = q.where(AcctDraft.status.in_(("approved", "posted", "failed"))).order_by(AcctDraft.approved_at.desc())
+        q = q.where(AcctDraft.status.in_(("approved", "posting", "posted", "failed"))).order_by(AcctDraft.approved_at.desc())
     elif view == "rejected":
         q = q.where(AcctDraft.status == "rejected").order_by(AcctDraft.updated_at.desc())
     else:
@@ -527,7 +530,7 @@ class ApproveIn(BaseModel):
 
 
 @router.post("/drafts/{did}/approve")
-def approve(did: int, body: ApproveIn, db: DB, user: CurrentUser):
+def approve(did: int, body: ApproveIn, bg: BackgroundTasks, db: DB, user: CurrentUser):
     A.require_user(user)
     d = _draft_or_404(db, user, did)
     if d.status not in OPEN_DRAFT:
@@ -545,6 +548,27 @@ def approve(did: int, body: ApproveIn, db: DB, user: CurrentUser):
     d.status, d.approved_by_id, d.approved_at = "approved", user.id, utcnow()
     A.audit(db, user.org_id, user, "approved", d, total=d.total, warnings=[f["text"] for f in warn] or None)
     db.commit()
+    if A.settings_for(user.org).confirm_to_dealer:
+        bg.add_task(accounts_wa.confirm, d.id)  # the confirmed bill back to the dealer on WhatsApp
+    return _draft_out(db, user, d, full=True)
+
+
+@router.post("/drafts/{did}/confirm")
+def send_confirmation(did: int, db: DB, user: CurrentUser):
+    """Send (again) the confirmed bill to the dealer on WhatsApp."""
+    A.require_user(user)
+    d = _draft_or_404(db, user, did)
+    if d.status not in ("approved", "posting", "posted"):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Approve the order first")
+    if d.confirm_status == "sent":
+        raise HTTPException(status.HTTP_409_CONFLICT, "Already sent")
+    d.confirm_status = None
+    db.commit()
+    res = accounts_wa.confirm(d.id, force=True)
+    db.refresh(d)
+    if res != "sent":
+        why = "No WhatsApp chat with this dealer yet" if res == "no_chat" else res[8:] if res and res.startswith("failed: ") else "Couldn't send"
+        raise HTTPException(status.HTTP_409_CONFLICT, why)
     return _draft_out(db, user, d, full=True)
 
 
@@ -597,10 +621,12 @@ def summary(db: DB, user: CurrentUser):
     green = sum(1 for x in created if (x or {}).get("status") == "ready")
     return {
         "ready": count(AcctDraft.status == "ready"), "needs_review": count(AcctDraft.status == "needs_review"),
-        "approved_today": count(AcctDraft.status.in_(("approved", "posted")), AcctDraft.approved_at >= lo),
+        "approved_today": count(AcctDraft.status.in_(DONE), AcctDraft.approved_at >= lo),
         "approved_today_value": round(db.scalar(select(func.coalesce(func.sum(AcctDraft.total), 0)).where(
-            AcctDraft.org_id == org, AcctDraft.status.in_(("approved", "posted")), AcctDraft.approved_at >= lo)) or 0, 2),
-        "waiting_for_tally": count(AcctDraft.status == "approved"),
+            AcctDraft.org_id == org, AcctDraft.status.in_(DONE), AcctDraft.approved_at >= lo)) or 0, 2),
+        "waiting_for_tally": count(AcctDraft.status.in_(("approved", "posting"))),
+        "tally_failed": count(AcctDraft.status == "failed"),
+        "in_tally_today": count(AcctDraft.status == "posted", AcctDraft.posted_at >= lo),
         "green_rate": round(100 * green / len(created)) if created else None, "orders_30d": len(created),
         "learned": db.scalar(select(func.count()).select_from(AcctAlias).where(AcctAlias.org_id == org)) or 0,
     }

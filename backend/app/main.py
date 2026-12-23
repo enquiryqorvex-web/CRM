@@ -22,6 +22,7 @@ from app.api import recruit
 from app.api import recruit_ai as recruit_ai_api
 from app.api import accounts as accounts_api
 from app.api import ai_support
+from app.api import tally as tally_api
 from app.core.config import get_settings
 from app.core.database import ensure_schema
 from app.monitoring import hr_loop
@@ -103,7 +104,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-for r in (ai_support.router, auth.router, leads.router, tasks.router, insights.router, calls.router, research.router, copilot.router, reports.router, live.router, owner.router, org_settings.router, hr.router, attendance.router, monitoring.router, whatsapp.router, phone.router, telephony.router, tickets.router, tickets.owner_router, email_api.router, email_api.lead_router, email_broadcast.router, email_broadcast.public_router, invoices.router, invoices.billing_router, agreements.router, agreements.public_router, sla_api.router, integrations.router, integrations.capture_router, silent.router, planning.router, recovery.router, duplicates.router, health_api.router, recruit.router, recruit_ai_api.router, recruit_ai_api.public_router, accounts_api.router, careers.router, careers.public_router):
+for r in (ai_support.router, auth.router, leads.router, tasks.router, insights.router, calls.router, research.router, copilot.router, reports.router, live.router, owner.router, org_settings.router, hr.router, attendance.router, monitoring.router, whatsapp.router, phone.router, telephony.router, tickets.router, tickets.owner_router, email_api.router, email_api.lead_router, email_broadcast.router, email_broadcast.public_router, invoices.router, invoices.billing_router, agreements.router, agreements.public_router, sla_api.router, integrations.router, integrations.capture_router, silent.router, planning.router, recovery.router, duplicates.router, health_api.router, recruit.router, recruit_ai_api.router, recruit_ai_api.public_router, accounts_api.router, tally_api.router, tally_api.bridge_router, careers.router, careers.public_router):
     app.include_router(r)
 
 
