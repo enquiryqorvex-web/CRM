@@ -46,8 +46,12 @@ class AccountsSettings(BaseModel):
     cgst_ledger: str = "CGST"
     sgst_ledger: str = "SGST"
     igst_ledger: str = "IGST"
+    godown: str = "Main Location"  # Tally godown stock goes out from
     rates_include_gst: bool = False
-    confirm_to_dealer: bool = True  # send the dealer a confirmation once approved (WhatsApp, step 4)
+    confirm_to_dealer: bool = True  # send the dealer a confirmation on WhatsApp once approved
+    wa_orders: bool = True  # orders that dealers send on WhatsApp land in the Approve Inbox
+    wa_ack: bool = True  # reply "order received" right away
+    confirm_template: str = ""  # approved WhatsApp template for confirmations after the 24-hour window: {{1}} order no, {{2}} total
 
 
 def settings_for(org: Organization) -> AccountsSettings:
@@ -77,6 +81,7 @@ UNITS = {
     "tins": "Tin", "packet": "Packet", "packets": "Packet", "pkt": "Packet", "pkts": "Packet", "length": "Length", "lengths": "Length",
 }
 STOP = {"anna", "sir", "bro", "boss", "pls", "plz", "please", "venum", "vennum", "venam", "anupu", "anuppu", "send", "need", "want", "ok",
+        "apram", "aprom", "appuram", "innum", "also", "plus", "then", "kudunga", "kodunga", "anupunga", "anuppunga", "vendum", "podunga",
         "okay", "thanks", "thank", "you", "the", "of", "and", "to", "for", "me", "us", "hi", "hello", "dear", "order", "today", "urgent",
         "kudunga", "podunga", "item", "items", "qty", "quantity", "x"}
 _NUM = r"\d+(?:\.\d+)?(?:/\d+)?"
@@ -139,7 +144,12 @@ def read_basic(text: str) -> OrderRead:
     """Rule-based reader (no AI key, or the AI is down): '20 bag cement', 'cement 20 bags', '1 inch pipe 10 nos'."""
     out: list[OrderLine] = []
     for raw in _split_lines(text):
-        n = norm(raw)
+        words = norm(raw).split()
+        while words and words[0] in STOP:  # "apram 5 elbow", "anna 20 bag cement kudunga": fillers hide the quantity
+            words.pop(0)
+        while words and words[-1] in STOP:
+            words.pop()
+        n = " ".join(words)
         unit_alt = "|".join(sorted(map(re.escape, UNITS), key=len, reverse=True))
         qty = unit = None
         rest = n
@@ -166,8 +176,8 @@ def read_basic(text: str) -> OrderRead:
     return OrderRead(lines=out)
 
 
-def read_order(org_id: int, text: str, user_id: int | None) -> tuple[OrderRead, str]:
-    llm = get_llm()
+def read_order(org_id: int, text: str, user_id: int | None, basic: bool = False) -> tuple[OrderRead, str]:
+    llm = None if basic else get_llm()
     if llm is None:
         return read_basic(text), "basic"
     try:
@@ -325,7 +335,7 @@ def recompute(db: Session, org: Organization, d: AcctDraft) -> None:
     if party and d.total:
         # the dealer resent the same message / someone pasted it twice: same customer, same amount, last 3 days
         dup = db.scalar(select(AcctDraft).where(AcctDraft.org_id == org.id, AcctDraft.party_id == party.id, AcctDraft.id != (d.id or 0),
-                                                AcctDraft.status.in_(("ready", "needs_review", "approved", "posted")), AcctDraft.total == d.total,
+                                                AcctDraft.status.in_(("ready", "needs_review", "approved", "posting", "posted", "failed")), AcctDraft.total == d.total,
                                                 AcctDraft.created_at >= utcnow() - timedelta(days=3)).limit(1))
         if dup:
             flags.append({"code": "duplicate", "text": f"Looks like a repeat of ORD-{dup.number:04d} (same customer, same amount, {dup.created_at:%d %b})"})
@@ -350,8 +360,8 @@ def next_number(db: Session, org_id: int) -> int:
 
 
 def build_draft(db: Session, org: Organization, text: str, *, user: User | None, source: str = "manual", party_id: int | None = None,
-                sender: str | None = None, source_ref: str | None = None) -> AcctDraft:
-    read, engine = read_order(org.id, text, user.id if user else None)
+                sender: str | None = None, source_ref: str | None = None, basic: bool = False) -> AcctDraft:
+    read, engine = read_order(org.id, text, user.id if user else None, basic)
     party, pconf = (db.get(AcctParty, party_id), 1.0) if party_id else find_party(db, org.id, phone=sender, name=read.party_name)
     if party and party.org_id != org.id:
         party, pconf = None, 0.0
