@@ -45,6 +45,16 @@ class WaAccount(Base):
     system_prompt: Mapped[str | None] = mapped_column(Text)  # the company's own instructions for the assistant
     auto_create_leads: Mapped[bool] = mapped_column(Boolean, default=True)
     auto_fill_leads: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Hand-off to the team (see app/whatsapp/handoff.py). NULL on older rows = the defaults in handoff.settings().
+    handoff_alerts: Mapped[bool | None] = mapped_column(Boolean, default=True)  # WhatsApp alert to the rep / owner
+    handoff_after: Mapped[int | None] = mapped_column(Integer, default=8)  # bot replies before a person takes over (0 = no limit)
+    handoff_on_hot: Mapped[bool | None] = mapped_column(Boolean, default=True)  # hand a hot lead over straight away
+    handoff_message: Mapped[str | None] = mapped_column(Text)  # what the bot tells the customer; {name} = first name
+    # AI Support (see app/whatsapp/knowledge.py and app/api/ai_support.py). NULL on older rows = defaults.
+    approve_mode: Mapped[bool | None] = mapped_column(Boolean, default=False)  # AI writes drafts, staff approve before sending
+    auto_ticket: Mapped[bool | None] = mapped_column(Boolean, default=True)  # a complaint opens a Support Desk ticket
+    minutes_per_reply: Mapped[int | None] = mapped_column(Integer, default=2)  # staff time one AI reply saves (dashboard)
+    staff_hourly_cost: Mapped[int | None] = mapped_column(Integer, default=150)  # ₹ per staff hour (dashboard)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
 
@@ -75,6 +85,12 @@ class WaConversation(Base):
     flow_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     # True when a template button started that flow: it then runs to the end even if the flow is in standby
     flow_by_button: Mapped[bool | None] = mapped_column(Boolean, default=False)
+    # Support Desk ticket the AI opened for a complaint in this chat (one open ticket per chat)
+    complaint_ticket_id: Mapped[int | None] = mapped_column(ForeignKey("tickets.id", ondelete="SET NULL"))
+    # Contact details (WhatsApp → Contacts). Every number you message or that messages you is a contact.
+    email: Mapped[str | None] = mapped_column(String(200))
+    tags: Mapped[list[str] | None] = mapped_column(JSON)
+    notes: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
     lead = relationship("Lead")
@@ -187,3 +203,66 @@ class WaFlow(Base):
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
+
+
+class WaHandoff(Base):
+    """The bot handed a chat to a person: who was alerted on WhatsApp, and what they did from the alert's call page.
+    `token` is the private key in the alert's "Call & follow up" link (/h/<token>), so that page needs no login."""
+
+    __tablename__ = "wa_handoffs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    conversation_id: Mapped[int] = mapped_column(ForeignKey("wa_conversations.id", ondelete="CASCADE"), index=True)
+    lead_id: Mapped[int | None] = mapped_column(ForeignKey("leads.id", ondelete="SET NULL"))
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))  # who was alerted
+    reason: Mapped[str] = mapped_column(String(20))  # keyword | ai | limit | hot | photo | flow | voice | no_credits | ai_error
+    purpose: Mapped[str | None] = mapped_column(String(300))
+    token: Mapped[str] = mapped_column(String(48), unique=True, index=True)
+    status: Mapped[str] = mapped_column(String(16), default="pending")  # sent | failed | no_phone | no_template | off
+    error: Mapped[str | None] = mapped_column(String(500))
+    wamid: Mapped[str | None] = mapped_column(String(160))
+    outcome: Mapped[str | None] = mapped_column(String(30))  # logged from the call page
+    done_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
+
+    user = relationship("User")
+
+
+class AiKnowledge(Base):
+    """What the AI Support assistant may answer from: a price list PDF, an FAQ answer, pasted text or a web page.
+    Only the parts that match the customer's question are sent to the AI (see app/whatsapp/knowledge.py)."""
+
+    __tablename__ = "ai_knowledge"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(10))  # text | faq | file | website
+    title: Mapped[str] = mapped_column(String(200))
+    content: Mapped[str] = mapped_column(Text)
+    source: Mapped[str | None] = mapped_column(String(500))  # file name or web address
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
+
+
+class AiQuestion(Base):
+    """A customer question the AI couldn't answer from the knowledge. The owner answers it once; the answer becomes an
+    FAQ entry in the knowledge, so the AI answers it next time."""
+
+    __tablename__ = "ai_questions"
+    __table_args__ = (UniqueConstraint("org_id", "key"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    key: Mapped[str] = mapped_column(String(200))  # normalised question, to count repeats
+    question: Mapped[str] = mapped_column(String(500))
+    asked: Mapped[int] = mapped_column(Integer, default=1)
+    conversation_id: Mapped[int | None] = mapped_column(ForeignKey("wa_conversations.id", ondelete="SET NULL"))
+    status: Mapped[str] = mapped_column(String(10), default="open")  # open | answered | ignored
+    answer: Mapped[str | None] = mapped_column(Text)
+    knowledge_id: Mapped[int | None] = mapped_column(ForeignKey("ai_knowledge.id", ondelete="SET NULL"))
+    last_asked_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)

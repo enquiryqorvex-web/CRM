@@ -109,7 +109,8 @@ with TestClient(app) as c:
     c.post(f"/api/owner/orgs/{org_id}/wallet", headers=O, json={"amount": -9.75, "reason": "Test"})
     c.post("/api/whatsapp/simulate", headers=U, json={"phone": "9840011111", "text": "Price?"})
     th = c.get(f"/api/whatsapp/conversations/{conv['id']}", headers=U).json()
-    ok(th["messages"][-1]["sender"] == "customer" and th["conversation"]["needs_human"], "no credits: bot stays quiet and flags the chat for a person")
+    ok(th["conversation"]["needs_human"] and "team will contact" in th["messages"][-1]["body"] and th["handoff"]["reason"] == "no_credits",
+       "no credits: no AI reply; the customer is told the team will contact them and the chat is handed to a person")
     ok(c.post("/api/whatsapp/assistant/try", headers=U, json={"messages": [{"role": "customer", "text": "hi"}]}).status_code == 402, "playground refused with 402")
 
     # ---- AI Spend report

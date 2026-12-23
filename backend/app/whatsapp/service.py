@@ -9,7 +9,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.ai import billing
@@ -22,6 +22,8 @@ from app.services import compute_score, normalize_phone
 from app.wa_models import WaAccount, WaCampaign, WaConversation, WaFlow, WaMessage, WaRecipient, WaTemplate
 from app.whatsapp import ai as wai
 from app.whatsapp import flows as fl
+from app.whatsapp import handoff
+from app.whatsapp import knowledge as kb
 from app.whatsapp.meta import MetaClient, MetaError, render, var_count
 
 log = logging.getLogger("qorvex.whatsapp")
@@ -215,11 +217,14 @@ def _text_of(msg: dict) -> tuple[str, str]:
 
 def ingest_inbound(db: Session, acc: WaAccount, wa_id: str, name: str | None, text: str, *, mtype: str = "text",
                    wamid: str | None = None, at: datetime | None = None, media_id: str | None = None,
-                   media_mime: str | None = None, voice_jobs: list[tuple[int, bool]] | None = None) -> tuple[WaConversation, bool]:
+                   media_mime: str | None = None, voice_jobs: list[tuple[int, bool]] | None = None,
+                   handoffs: list[tuple[int, str, str | None]] | None = None) -> tuple[WaConversation, bool]:
     """Store a customer message. Returns (conversation, should_auto_reply).
 
     A voice note (type audio) never asks for an immediate reply: it is queued in `voice_jobs` as
-    (message id, reply afterwards) so it is transcribed first and the bots answer what the customer said."""
+    (message id, reply afterwards) so it is transcribed first and the bots answer what the customer said.
+    A hand-off to the team decided here (hand-off keyword, or a photo/file the bot can't read) stops the bot at once
+    and is queued in `handoffs` as (conversation id, reason, message type) for handoff.run."""
     if wamid and db.scalar(select(WaMessage.id).where(WaMessage.org_id == acc.org_id, WaMessage.wamid == wamid)):
         return db.scalar(select(WaConversation).where(WaConversation.org_id == acc.org_id, WaConversation.wa_id == wa_id)), False  # Meta retry
     conv = conversation_for(db, acc.org_id, wa_id, name)
@@ -249,8 +254,13 @@ def ingest_inbound(db: Session, acc: WaAccount, wa_id: str, name: str | None, te
         lead = db.get(Lead, conv.lead_id)
         if lead:
             lead.last_contacted_at = utcnow()
+    was_human = conv.needs_human
     if any(k.strip() and k.strip().lower() in words for k in (acc.handoff_keywords or [])):
-        conv.needs_human = True
+        conv.needs_human, why = True, "keyword"
+    elif mtype in ("image", "video", "document") and acc.assistant_enabled and not conv.bot_paused:
+        conv.needs_human, why = True, "photo"  # the bot can't see it: a person checks it
+    if conv.needs_human and not was_human and handoffs is not None:
+        handoffs.append((conv.id, why, mtype))
     db.commit()
     MetaClient(acc).mark_read(wamid or "")
     bots = acc.assistant_enabled or conv.flow_id or _has_live_flows(db, acc.org_id) or button_action(db, conv, text) is not None
@@ -290,9 +300,10 @@ def button_action(db: Session, conv: WaConversation, text: str | None) -> dict |
     return None
 
 
-def handle_webhook(db: Session, payload: dict, voice_jobs: list[tuple[int, bool]] | None = None) -> list[int]:
+def handle_webhook(db: Session, payload: dict, voice_jobs: list[tuple[int, bool]] | None = None,
+                   handoffs: list[tuple[int, str, str | None]] | None = None) -> list[int]:
     """Process a Meta webhook body. Returns conversation ids the assistant should answer.
-    Voice notes to transcribe are added to `voice_jobs` as (message id, reply afterwards)."""
+    Voice notes to transcribe are added to `voice_jobs` as (message id, reply afterwards), hand-offs to `handoffs`."""
     to_answer: list[int] = []
     for entry in payload.get("entry", []):
         for change in entry.get("changes", []):
@@ -312,7 +323,7 @@ def handle_webhook(db: Session, payload: dict, voice_jobs: list[tuple[int, bool]
                 media = msg.get(mtype) if mtype in ("image", "video", "document", "audio", "sticker") else None
                 conv, reply = ingest_inbound(db, acc, wa_id, names.get(wa_id), text, mtype=mtype, wamid=msg.get("id"), at=ts,
                                              media_id=(media or {}).get("id"), media_mime=(media or {}).get("mime_type"),
-                                             voice_jobs=voice_jobs)
+                                             voice_jobs=voice_jobs, handoffs=handoffs)
                 if reply and conv:
                     to_answer.append(conv.id)
             for st in v.get("statuses", []):
@@ -339,7 +350,8 @@ def apply_status(db: Session, org_id: int, wamid: str | None, status: str | None
 
 # ------------------------------------------------------------------ assistant
 def history_of(db: Session, conv_id: int, limit: int = 30) -> list[tuple[str, str]]:
-    msgs = db.scalars(select(WaMessage).where(WaMessage.conversation_id == conv_id).order_by(WaMessage.created_at.desc(), WaMessage.id.desc()).limit(limit))
+    msgs = db.scalars(select(WaMessage).where(WaMessage.conversation_id == conv_id, WaMessage.status != "draft")
+                      .order_by(WaMessage.created_at.desc(), WaMessage.id.desc()).limit(limit))
     return [("customer" if m.direction == "in" else "business", m.body or "") for m in reversed(list(msgs))]
 
 
@@ -352,12 +364,19 @@ def lead_block(lead: Lead | None) -> str:
             f"budget: {lead.budget or '?'}. {lead_details(lead)}</lead>")
 
 
-def run_assistant(acc: WaAccount, org: Organization, history: list[tuple[str, str]], lead: Lead | None) -> wai.AssistantReply:
+def knowledge_for(db: Session, org_id: int, history: list[tuple[str, str]]) -> str:
+    """The company's knowledge that matches what the customer has been asking (their last few messages)."""
+    asked = " ".join(t for w, t in history[-6:] if w == "customer")
+    return kb.context(db, org_id, asked)
+
+
+def run_assistant(acc: WaAccount, org: Organization, history: list[tuple[str, str]], lead: Lead | None,
+                  knowledge: str = "") -> wai.AssistantReply:
     llm = get_llm()
     if llm is None:
         raise AIError("AI is not configured (GEMINI_API_KEY).", retryable=False)
     prompt = f"{lead_block(lead)}\n{wai.chat_block(history)}\n\nWrite the next Business message. Return the JSON."
-    out = llm.generate_structured(system=wai.assistant_system(acc, org), prompt=prompt, schema=wai.AssistantReply)
+    out = llm.generate_structured(system=wai.assistant_system(acc, org, knowledge), prompt=prompt, schema=wai.AssistantReply)
     out.reply = out.reply.strip()[:1500]
     return out
 
@@ -425,8 +444,6 @@ def _apply_flow(db: Session, acc: WaAccount, conv: WaConversation, flow: WaFlow,
             db.add(Activity(org_id=lead.org_id, lead_id=lead.id, type=ActivityType.system,
                             content=f"WhatsApp flow '{flow.name}' saved: " + ", ".join(changed)))
             lead.score = compute_score(lead)
-    if out.handoff:
-        conv.needs_human = True
     if out.ended:
         flow.completed = (flow.completed or 0) + 1
         conv.flow_id = conv.flow_node = None
@@ -435,6 +452,8 @@ def _apply_flow(db: Session, acc: WaAccount, conv: WaConversation, flow: WaFlow,
         conv.flow_id, conv.flow_node = flow.id, out.node_id
     conv.flow_at = utcnow()
     db.commit()
+    if out.handoff:  # the flow's own step already told the customer
+        handoff.hand_off(db, acc, conv, "flow", tell_customer=False)
 
 
 def assistant_reply(conv_id: int) -> None:
@@ -463,26 +482,26 @@ def assistant_reply(conv_id: int) -> None:
             return
         org = db.get(Organization, conv.org_id)
         lead = db.get(Lead, conv.lead_id) if conv.lead_id else None
+        limit = handoff.settings(acc)["after"]
+        if limit and bot_replies_since_person(db, conv.id) >= limit:  # many questions: a person answers now (no AI call)
+            handoff.hand_off(db, acc, conv, "limit")
+            return
         hist = history_of(db, conv.id)
         first_contact = sum(1 for w, _ in hist if w == "business") == 0
         try:
             with billing.metered(conv.org_id, "wa_auto_reply", ref=f"conv:{conv.id}"):
-                out = run_assistant(acc, org, hist, lead)
+                out = run_assistant(acc, org, hist, lead, knowledge_for(db, conv.org_id, hist))
         except billing.NoCredits as e:  # wallet empty: a person takes over instead of the bot going silent
             log.warning("assistant skipped for conv %s: %s", conv_id, e.message)
-            conv.needs_human = True
-            db.commit()
+            handoff.hand_off(db, acc, conv, "no_credits")
             return
         except AIError as e:
             log.warning("assistant failed for conv %s: %s", conv_id, e.message)
-            conv.needs_human = True
-            db.commit()
+            handoff.hand_off(db, acc, conv, "ai_error")
             return
         text = out.reply
         if first_contact and acc.welcome_message and acc.welcome_message.strip():
             text = acc.welcome_message.strip() + "\n\n" + text
-        if out.needs_human:
-            conv.needs_human = True
         if lead and acc.auto_fill_leads and out.captured:
             changed = apply_fields(lead, {c.field: c.value for c in out.captured}, org)
             if changed:
@@ -490,12 +509,84 @@ def assistant_reply(conv_id: int) -> None:
                                 content="WhatsApp assistant filled: " + ", ".join(changed)))
         if lead and out.interest == "hot" and "whatsapp-hot" not in (lead.tags or []):
             lead.tags = [*(lead.tags or []), "whatsapp-hot"]
+        if out.unanswered.strip():  # AI Support learns: the owner answers it once in Knowledge
+            kb.record_question(db, conv.org_id, conv.id, out.unanswered)
+        if out.complaint and acc.auto_ticket is not False:
+            open_complaint_ticket(db, conv, lead, hist)
         db.commit()
-        if text:
+        if text and acc.approve_mode:  # staff check every AI reply before it goes out
+            save_draft(db, conv, text)
+        elif text:
             try:
                 send_text(db, acc, conv, text, sender="assistant")
             except SendError as e:
                 log.warning("assistant send failed for conv %s: %s", conv_id, e.message)
+        if out.needs_human:  # the AI's reply already says a person will help
+            handoff.hand_off(db, acc, conv, "ai", purpose=out.purpose, tell_customer=False)
+        elif out.interest == "hot" and handoff.settings(acc)["on_hot"]:
+            handoff.hand_off(db, acc, conv, "hot", purpose=out.purpose)
+
+
+def bot_replies_since_person(db: Session, conv_id: int) -> int:
+    """How many messages the assistant has sent since a team member last wrote in this chat."""
+    rows = db.scalars(select(WaMessage.sender).where(WaMessage.conversation_id == conv_id, WaMessage.direction == "out", WaMessage.status != "draft")
+                      .order_by(WaMessage.created_at.desc(), WaMessage.id.desc()).limit(200)).all()
+    n = 0
+    for s in rows:
+        if s == "user":
+            break
+        n += s == "assistant"
+    return n
+
+
+def save_draft(db: Session, conv: WaConversation, text: str) -> WaMessage:
+    """Approve mode: keep the AI's reply as a draft in the chat (not sent). Only the newest draft is kept."""
+    for old in db.scalars(select(WaMessage).where(WaMessage.conversation_id == conv.id, WaMessage.status == "draft")):
+        db.delete(old)
+    m = WaMessage(org_id=conv.org_id, conversation_id=conv.id, direction="out", type="text", body=text, status="draft", sender="assistant")
+    db.add(m)
+    db.commit()
+    return m
+
+
+def drop_drafts(db: Session, conv_id: int) -> None:
+    for old in db.scalars(select(WaMessage).where(WaMessage.conversation_id == conv_id, WaMessage.status == "draft")):
+        db.delete(old)
+
+
+def open_complaint_ticket(db: Session, conv: WaConversation, lead: Lead | None, hist: list[tuple[str, str]]):
+    """A customer complained on WhatsApp: open a Support Desk ticket (one open ticket per chat)."""
+    from sqlalchemy.exc import IntegrityError
+
+    from app.ticket_models import ACTIVE_STATUSES, Ticket, TicketPriority, TicketType, due_for
+
+    if conv.complaint_ticket_id:
+        old = db.get(Ticket, conv.complaint_ticket_id)
+        if old and old.status in ACTIVE_STATUSES:
+            return old
+    said = [x for w, x in hist[-8:] if w == "customer"]
+    who = conv.name or (lead.name if lead else "") or "Customer"
+    desc = (f"Complaint from {who} (+{conv.wa_id}) on WhatsApp. Open the chat: /whatsapp?c={conv.id}\n\n"
+            "What the customer said:\n" + "\n".join(f"- {x[:500]}" for x in said))
+    assignee = conv.assigned_to or (lead.owner_id if lead else None)
+    now = utcnow()
+    for attempt in range(3):
+        number = (db.scalar(select(func.max(Ticket.number)).where(Ticket.org_id == conv.org_id)) or 0) + 1
+        t = Ticket(org_id=conv.org_id, number=number, type=TicketType.support, category="customer_complaint",
+                   subject=f"WhatsApp complaint: {who}"[:200], description=desc[:5000], priority=TicketPriority.high,
+                   assignee_id=assignee, lead_id=lead.id if lead else None, due_at=due_for(TicketPriority.high, now),
+                   created_at=now, updated_at=now)
+        try:
+            with db.begin_nested():  # a savepoint: a clash on the number doesn't undo the rest of this reply's changes
+                db.add(t)
+            break
+        except IntegrityError:
+            if attempt == 2:
+                return None
+    conv.complaint_ticket_id = t.id
+    if lead:
+        db.add(Activity(org_id=lead.org_id, lead_id=lead.id, type=ActivityType.system, content=f"Complaint ticket #{t.number} opened from WhatsApp."))
+    return t
 
 
 # ------------------------------------------------------------------ campaigns

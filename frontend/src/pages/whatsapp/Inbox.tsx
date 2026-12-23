@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Link, useSearchParams } from "react-router";
-import { ArrowLeft, Ban, Bot, CheckCircle2, ChevronRight, Clock, FileText, FlaskConical, Lock, Megaphone, MessageCircle, Mic, PanelRightClose, PanelRightOpen, Pause, Play, Plug, RotateCcw, ScanText, Search, Send, UserPlus, UserRound, Workflow, X } from "lucide-react";
+import { ArrowLeft, Ban, Bot, CheckCircle2, ChevronRight, Clock, FileText, FlaskConical, ImageIcon, Lock, Megaphone, MessageCircle, Mic, PanelRightClose, PanelRightOpen, Pause, Play, Plug, RotateCcw, ScanText, Search, Send, UserPlus, UserRound, Workflow, X } from "lucide-react";
 import { toast } from "sonner";
 import { Avatar, Modal, Spinner, StagePill } from "@/components/ui";
+import { HandoffBanner, MediaBubble } from "@/components/whatsapp/MediaBubble";
 import { VoiceNoteBubble, VoiceRecorder } from "@/components/whatsapp/VoiceNote";
 import { TemplateBubble, Ticks, WA_WALL, WaModeBanner } from "@/components/whatsapp/WaBits";
 import { errorMessage } from "@/lib/api";
@@ -12,12 +13,15 @@ import { useLeadFields, useUsers } from "@/lib/queries";
 import {
   useWaAccount,
   useWaApplyExtract,
+  useWaApproveDraft,
+  useWaDiscardDraft,
   useWaExtract,
   useWaInbox,
   useWaLeadFromConv,
   useWaSend,
   useWaSendTemplate,
   useWaSimulate,
+  useWaSimulateMedia,
   useWaSimulateVoice,
   useWaTemplates,
   useWaThread,
@@ -237,10 +241,13 @@ function EmptyList({ filter, searching, testMode, onSimulated }: { filter: Inbox
 function SimulateForm({ onDone, compact }: { onDone: (id: number) => void; compact?: boolean }) {
   const sim = useWaSimulate();
   const simVoice = useWaSimulateVoice();
-  const [kind, setKind] = useState<"text" | "voice">("text");
+  const simMedia = useWaSimulateMedia();
+  const [kind, setKind] = useState<"text" | "voice" | "photo">("text");
   const [audio, setAudio] = useState<{ blob: Blob; name: string } | null>(null);
+  const [photo, setPhoto] = useState<File | null>(null);
+  const [caption, setCaption] = useState("");
   const [f, setF] = useState({ phone: "98400 12345", name: "Test Customer", text: "Hi, I saw your ad. Can you share the price details?" });
-  const pending = sim.isPending || simVoice.isPending;
+  const pending = sim.isPending || simVoice.isPending || simMedia.isPending;
   async function submit(e: FormEvent) {
     e.preventDefault();
     try {
@@ -249,6 +256,14 @@ function SimulateForm({ onDone, compact }: { onDone: (id: number) => void; compa
         const c = await simVoice.mutateAsync({ phone: f.phone, name: f.name || undefined, file: audio.blob, filename: audio.name });
         toast.success("Voice note received", { description: "AI is transcribing it. Open the chat to watch." });
         setAudio(null);
+        return onDone(c.id);
+      }
+      if (kind === "photo") {
+        if (!photo) return void toast.error("Choose a photo or PDF first.");
+        const c = await simMedia.mutateAsync({ phone: f.phone, name: f.name || undefined, caption: caption || undefined, file: photo });
+        toast.success("Photo received", { description: "Open the chat to see it." });
+        setPhoto(null);
+        setCaption("");
         return onDone(c.id);
       }
       const c = await sim.mutateAsync({ phone: f.phone, name: f.name || undefined, text: f.text });
@@ -272,7 +287,7 @@ function SimulateForm({ onDone, compact }: { onDone: (id: number) => void; compa
         </div>
       </div>
       <div className="flex gap-1 rounded-xl bg-stone-100 p-1" role="tablist">
-        {(["text", "voice"] as const).map((k) => (
+        {(["text", "voice", "photo"] as const).map((k) => (
           <button
             key={k}
             type="button"
@@ -281,7 +296,8 @@ function SimulateForm({ onDone, compact }: { onDone: (id: number) => void; compa
             onClick={() => setKind(k)}
             className={cn("flex flex-1 items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold transition", kind === k ? "bg-white text-stone-900 shadow-sm" : "text-stone-500 hover:text-stone-700")}
           >
-            {k === "text" ? <MessageCircle className="size-3.5" /> : <Mic className="size-3.5" />} {k === "text" ? "Text" : "Voice note"}
+            {k === "text" ? <MessageCircle className="size-3.5" /> : k === "voice" ? <Mic className="size-3.5" /> : <ImageIcon className="size-3.5" />}{" "}
+            {k === "text" ? "Text" : k === "voice" ? "Voice note" : "Photo"}
           </button>
         ))}
       </div>
@@ -290,12 +306,22 @@ function SimulateForm({ onDone, compact }: { onDone: (id: number) => void; compa
           <label className="label" htmlFor="sim-text">Message</label>
           <textarea id="sim-text" rows={compact ? 2 : 3} className="input resize-none bg-white" value={f.text} onChange={(e) => setF({ ...f, text: e.target.value })} required />
         </div>
-      ) : (
+      ) : kind === "voice" ? (
         <VoiceRecorder value={audio} onChange={setAudio} />
+      ) : (
+        <div className="space-y-2">
+          <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-dashed border-stone-300 bg-white px-3 py-3 text-xs text-stone-600 hover:border-brand-300">
+            <ImageIcon className="size-4 text-brand-600" />
+            <span className="min-w-0 flex-1 truncate">{photo ? photo.name : "Choose a photo (JPG, PNG, WEBP) or a PDF"}</span>
+            <input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" className="sr-only"
+              onChange={(e) => setPhoto(e.target.files?.[0] ?? null)} />
+          </label>
+          <input className="input bg-white py-2" placeholder="Caption (optional)" value={caption} onChange={(e) => setCaption(e.target.value)} />
+        </div>
       )}
-      <button className="btn-primary w-full py-2" disabled={pending || (kind === "voice" && !audio)}>
-        {pending ? <Spinner className="size-4 text-white" /> : kind === "voice" ? <Mic className="size-4" /> : <FlaskConical className="size-4" />}{" "}
-        {kind === "voice" ? "Receive voice note" : "Receive message"}
+      <button className="btn-primary w-full py-2" disabled={pending || (kind === "voice" && !audio) || (kind === "photo" && !photo)}>
+        {pending ? <Spinner className="size-4 text-white" /> : kind === "voice" ? <Mic className="size-4" /> : kind === "photo" ? <ImageIcon className="size-4" /> : <FlaskConical className="size-4" />}{" "}
+        {kind === "voice" ? "Receive voice note" : kind === "photo" ? "Receive photo" : "Receive message"}
       </button>
     </form>
   );
@@ -324,6 +350,7 @@ function Thread({ convId, onBack, showPanel, setShowPanel }: { convId: number; o
     <>
       <section className="flex min-h-0 min-w-0 flex-1 flex-col">
         <ThreadHeader c={c} onBack={onBack} onPanel={() => (window.matchMedia("(min-width: 1280px)").matches ? setShowPanel(!showPanel) : setDrawer(true))} panelOpen={showPanel} />
+        {thread.data?.handoff && <HandoffBanner h={thread.data.handoff} needsHuman={c.needs_human} />}
         <Messages msgs={msgs} onUseReply={(text) => setDraft((d) => ({ text, n: (d?.n ?? 0) + 1, conv: convId }))} />
         <Composer key={c.id} c={c} draft={draft} />
       </section>
@@ -491,6 +518,7 @@ function Messages({ msgs, onUseReply }: { msgs: WaMessage[]; onUseReply: (text: 
           const prev = msgs[i - 1];
           const newDay = !prev || new Date(prev.created_at).toDateString() !== new Date(m.created_at).toDateString();
           const out = m.direction === "out";
+          if (m.status === "draft") return <DraftBubble key={m.id} m={m} />;
           return (
             <div key={m.id}>
               {newDay && (
@@ -518,6 +546,8 @@ function Messages({ msgs, onUseReply }: { msgs: WaMessage[]; onUseReply: (text: 
                   )}
                   {m.type === "audio" && !out ? (
                     <VoiceNoteBubble m={m} onUseReply={onUseReply} />
+                  ) : !out && ["image", "video", "document", "sticker"].includes(m.type) ? (
+                    <MediaBubble m={m} />
                   ) : (
                     <p className="whitespace-pre-wrap break-words">{m.body || `[${m.type}]`}</p>
                   )}
@@ -531,6 +561,46 @@ function Messages({ msgs, onUseReply }: { msgs: WaMessage[]; onUseReply: (text: 
             </div>
           );
         })}
+      </div>
+    </div>
+  );
+}
+
+/** Approve mode: the AI's reply waits here until a person sends, edits or discards it. */
+function DraftBubble({ m }: { m: WaMessage }) {
+  const approve = useWaApproveDraft();
+  const discard = useWaDiscardDraft();
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState(m.body ?? "");
+  const busy = approve.isPending || discard.isPending;
+  const send = () =>
+    approve.mutateAsync({ id: m.id, text: editing ? text : undefined }).then(
+      () => toast.success("Sent"),
+      (e) => toast.error(errorMessage(e)),
+    );
+  return (
+    <div className="flex justify-end">
+      <div className="w-full max-w-[85%] rounded-xl rounded-tr-sm border-2 border-dashed border-amber-300 bg-amber-50/90 px-3 py-2 text-[13.5px] shadow-sm sm:max-w-[70%]">
+        <p className="mb-1 flex items-center gap-1 text-[10.5px] font-bold text-amber-800"><Bot className="size-3" /> AI draft · not sent yet</p>
+        {editing ? (
+          <textarea className="input min-h-20 resize-y bg-white text-[13.5px]" value={text} maxLength={4096} onChange={(e) => setText(e.target.value)} autoFocus />
+        ) : (
+          <p className="whitespace-pre-wrap break-words text-stone-800">{m.body}</p>
+        )}
+        <div className="mt-2 flex flex-wrap justify-end gap-1.5">
+          <button className="chip border-stone-200 bg-white py-1 text-stone-600" disabled={busy}
+            onClick={() => discard.mutateAsync(m.id).then(() => toast.success("Draft discarded"), (e) => toast.error(errorMessage(e)))}>
+            <X className="size-3.5" /> Discard
+          </button>
+          {!editing && (
+            <button className="chip border-stone-200 bg-white py-1 text-stone-600" disabled={busy} onClick={() => setEditing(true)}>
+              <ScanText className="size-3.5" /> Edit
+            </button>
+          )}
+          <button className="btn-primary px-3 py-1 text-xs" disabled={busy || !text.trim()} onClick={send}>
+            {approve.isPending ? <Spinner className="size-3.5 text-white" /> : <Send className="size-3.5" />} {editing ? "Send edited" : "Approve & send"}
+          </button>
+        </div>
       </div>
     </div>
   );

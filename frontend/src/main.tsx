@@ -17,6 +17,10 @@ const InvoicesPage = lazy(() => import("@/pages/Invoices"));
 const SlaPage = lazy(() => import("@/pages/Sla"));
 const IntegrationsPage = lazy(() => import("@/pages/Integrations"));
 const SignPage = lazy(() => import("@/pages/Sign"));
+const HandoffCallPage = lazy(() => import("@/pages/HandoffCall"));
+const AiSupportOverview = lazy(() => import("@/pages/aiSupport/Overview"));
+const AiKnowledge = lazy(() => import("@/pages/aiSupport/Knowledge"));
+const WaContacts = lazy(() => import("@/pages/whatsapp/Contacts"));
 const CareersPage = lazy(() => import("@/pages/Careers"));
 const BookInterviewPage = lazy(() => import("@/pages/BookInterview"));
 const ScreenQuestionsPage = lazy(() => import("@/pages/ScreenQuestions"));
@@ -77,8 +81,12 @@ for (const kind of ["success", "error", "info", "warning", "message"] as const) 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
   if (loading) return <PageLoader />;
-  // Visitors who aren't signed in see the public landing page first.
-  return user ? children : <Navigate to="/welcome" replace />;
+  if (user) return children;
+  // Come back here after signing in (e.g. the "Open chat in CRM" button of a WhatsApp lead alert).
+  const here = window.location.pathname + window.location.search;
+  if (here !== "/") sessionStorage.setItem("after_login", here);
+  // Visitors who aren't signed in see the public landing page first; a deep link goes straight to sign in.
+  return <Navigate to={here !== "/" ? "/login" : "/welcome"} replace />;
 }
 
 createRoot(document.getElementById("root")!).render(
@@ -94,6 +102,7 @@ createRoot(document.getElementById("root")!).render(
             <Route path="/owner/login" element={<OwnerLogin />} />
             <Route path="/owner" element={<OwnerPortal />} />
             <Route path="/sign/:token" element={<SignPage />} />
+            <Route path="/h/:token" element={<HandoffCallPage />} />
             <Route path="/careers/:key" element={<CareersPage />} />
             <Route path="/book/:token" element={<BookInterviewPage />} />
             <Route path="/screen/:token" element={<ScreenQuestionsPage />} />
@@ -140,7 +149,10 @@ createRoot(document.getElementById("root")!).render(
               <Route path="departments" element={<Departments />} />
               <Route path="departments/:id" element={<DepartmentDetail />} />
               <Route path="settings/lead-fields" element={<LeadFields />} />
+              <Route path="ai-support" element={<AiSupportOverview />} />
+              <Route path="ai-support/knowledge" element={<AiKnowledge />} />
               <Route path="whatsapp" element={<WaInbox />} />
+              <Route path="whatsapp/contacts" element={<WaContacts />} />
               <Route path="whatsapp/campaigns" element={<WaCampaigns />} />
               <Route path="whatsapp/templates" element={<WaTemplates />} />
               <Route path="whatsapp/assistant" element={<WaAssistant />} />

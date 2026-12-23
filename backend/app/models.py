@@ -102,6 +102,7 @@ class User(Base):
     last_heartbeat_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     # Screen/camera monitoring override: None = role default, "monitored" or "exempt"
     monitoring_mode: Mapped[str | None] = mapped_column(String(20))
+    deleted_at: Mapped[datetime | None] = mapped_column(UTCDateTime)  # removed by an admin: hidden, login closed, history kept
 
     org: Mapped[Organization] = relationship()
 

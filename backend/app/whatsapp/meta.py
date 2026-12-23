@@ -94,13 +94,18 @@ class MetaClient:
         return self._send({"recipient_type": "individual", "to": to, "type": "interactive",
                            "interactive": {"type": kind, "body": {"text": body}, "action": action}})
 
-    def send_template(self, to: str, name: str, language: str, params: list[str], buttons: list[dict] | None = None) -> str:
+    def send_template(self, to: str, name: str, language: str, params: list[str], buttons: list[dict] | None = None,
+                      url_params: list[str] | None = None) -> str:
+        """`url_params` fill the {{1}} at the end of dynamic URL buttons, in button order."""
         tpl: dict = {"name": name, "language": {"code": language}}
         comps: list[dict] = []
         if params:
             comps.append({"type": "body", "parameters": [{"type": "text", "text": p or "-"} for p in params]})
+        url_left = list(url_params or [])
         for i, b in enumerate(buttons or []):
-            if b.get("type") == "OTP":  # the copy-code button carries the code too
+            if b.get("type") == "URL" and "{{" in (b.get("url") or ""):
+                comps.append({"type": "button", "sub_type": "url", "index": str(i), "parameters": [{"type": "text", "text": url_left.pop(0) if url_left else "-"}]})
+            elif b.get("type") == "OTP":  # the copy-code button carries the code too
                 comps.append({"type": "button", "sub_type": "url", "index": str(i), "parameters": [{"type": "text", "text": (params or ["-"])[0]}]})
             elif b.get("type") == "FLOW":
                 comps.append({"type": "button", "sub_type": "flow", "index": str(i),
@@ -207,7 +212,7 @@ def template_payload(t) -> dict:
         btns = []
         for b in t.buttons:
             if b.get("type") == "URL":
-                btns.append({"type": "URL", "text": b["text"], "url": b.get("url", "")})
+                btns.append({"type": "URL", "text": b["text"], "url": b.get("url", ""), **({"example": [b["example"]]} if b.get("example") else {})})
             elif b.get("type") == "PHONE_NUMBER":
                 btns.append({"type": "PHONE_NUMBER", "text": b["text"], "phone_number": b.get("phone", "")})
             elif b.get("type") == "FLOW":

@@ -1,6 +1,7 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Link, Navigate } from "react-router";
-import { BarChart3, KeyRound, LocateFixed, Pencil, Search, UserPlus } from "lucide-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { BarChart3, KeyRound, LocateFixed, Pencil, Search, Trash2, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 import { Tabs, Toggle } from "@/components/hrui";
 import { Avatar, Modal, PageHeader, PageLoader, PasswordInput, Spinner } from "@/components/ui";
@@ -185,6 +186,7 @@ function Members() {
   const [dep, setDep] = useState<string>("all");
   const [editing, setEditing] = useState<Employee | null>(null);
   const [pwFor, setPwFor] = useState<Employee | null>(null);
+  const [removing, setRemoving] = useState<Employee | null>(null);
   const access = useHRMutation(async ({ id, active }: { id: number; active: boolean }) => (await api.patch(`/api/hr/employees/${id}`, { is_active: active })).data);
   if (emps.isLoading) return <PageLoader />;
   const all = emps.data ?? [];
@@ -275,6 +277,11 @@ function Members() {
                         <Link to={`/team/${e.id}`} className="rounded-lg p-2 text-stone-400 hover:bg-white hover:text-brand-700" title="Report" aria-label={`Report for ${e.name}`}><BarChart3 className="size-4" /></Link>
                         <button className="rounded-lg p-2 text-stone-400 hover:bg-white hover:text-brand-700" onClick={() => setEditing(e)} title="Edit" aria-label={`Edit ${e.name}`}><Pencil className="size-4" /></button>
                         {isAdmin && <button className="rounded-lg p-2 text-stone-400 hover:bg-white hover:text-brand-700" onClick={() => setPwFor(e)} title="Reset password" aria-label={`Reset password for ${e.name}`}><KeyRound className="size-4" /></button>}
+                        {isAdmin && !self && (
+                          <button className="rounded-lg p-2 text-stone-400 hover:bg-rose-50 hover:text-rose-600" onClick={() => setRemoving(e)} title="Delete user" aria-label={`Delete ${e.name}`}>
+                            <Trash2 className="size-4" />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -290,7 +297,82 @@ function Members() {
       <Modal open={!!pwFor} onClose={() => setPwFor(null)} title="Reset password">
         {pwFor && <ResetPassword emp={pwFor} onClose={() => setPwFor(null)} />}
       </Modal>
+      <Modal open={!!removing} onClose={() => setRemoving(null)} title="Delete user">
+        {removing && <DeleteEmployee key={removing.id} emp={removing} people={all} onClose={() => setRemoving(null)} />}
+      </Modal>
     </>
+  );
+}
+
+/** Admin removes a person: whatever they still own goes to someone else first. History keeps their name. */
+function DeleteEmployee({ emp, people, onClose }: { emp: Employee; people: Employee[]; onClose: () => void }) {
+  const qc = useQueryClient();
+  const work = useQuery({
+    queryKey: ["hr", "workload", emp.id],
+    queryFn: async () => (await api.get<Record<"leads" | "open_tasks" | "chats" | "open_tickets" | "integrations", number>>(`/api/hr/employees/${emp.id}/workload`)).data,
+  });
+  const takers = people.filter((p) => p.id !== emp.id && p.is_active);
+  const [to, setTo] = useState<string>("");
+  const [busy, setBusy] = useState(false);
+  const w = work.data;
+  const items = w
+    ? ([[w.leads, "lead"], [w.open_tasks, "open task"], [w.chats, "WhatsApp chat"], [w.open_tickets, "open ticket"], [w.integrations, "lead source"]] as [number, string][]).filter(([n]) => n > 0)
+    : [];
+  const needsTaker = items.length > 0;
+
+  async function remove() {
+    if (needsTaker && !to) return void toast.error("Pick who takes over first");
+    setBusy(true);
+    try {
+      await api.delete(`/api/hr/employees/${emp.id}`, { params: to ? { transfer_to: Number(to) } : {} });
+      await qc.invalidateQueries();
+      toast.success(`${emp.name} deleted${to ? `; work moved to ${takers.find((p) => String(p.id) === to)?.name}` : ""}`);
+      onClose();
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center gap-3">
+        <Avatar name={emp.name} />
+        <div className="min-w-0">
+          <p className="font-semibold text-stone-900">{emp.name}</p>
+          <p className="truncate text-xs text-stone-500">{emp.email} · {ROLE_LABEL[emp.role]}</p>
+        </div>
+      </div>
+      {!w ? (
+        <Spinner className="size-5" />
+      ) : needsTaker ? (
+        <>
+          <p className="text-sm text-stone-600">
+            {emp.name} still has{" "}
+            <b>{items.map(([n, l]) => `${n} ${l}${n === 1 ? "" : "s"}`).join(", ")}</b>. Who should take over?
+          </p>
+          <select className="input" value={to} onChange={(e) => setTo(e.target.value)} aria-label="Move work to">
+            <option value="">Pick a person…</option>
+            {takers.map((p) => <option key={p.id} value={p.id}>{p.name} · {ROLE_LABEL[p.role]}</option>)}
+          </select>
+        </>
+      ) : (
+        <p className="text-sm text-stone-600">{emp.name} has no leads, tasks or chats left.</p>
+      )}
+      <ul className="space-y-1 rounded-xl bg-stone-50 p-3 text-xs text-stone-600">
+        <li>• They can't log in any more and leave every list.</li>
+        <li>• Past calls, notes, attendance and reports keep their name.</li>
+        <li>• Their email becomes free to use for a new account.</li>
+        <li>• Only want to pause them? Use <b>Active → Inactive</b> instead; that can be undone.</li>
+      </ul>
+      <div className="flex justify-end gap-2">
+        <button className="btn-outline" onClick={onClose}>Cancel</button>
+        <button className="btn-primary bg-rose-600 hover:bg-rose-700" disabled={busy || !w || (needsTaker && !to)} onClick={remove}>
+          {busy ? <Spinner className="size-4 text-white" /> : <Trash2 className="size-4" />} Delete {emp.name.split(" ")[0]}
+        </button>
+      </div>
+    </div>
   );
 }
 

@@ -43,7 +43,7 @@ def me(user: CurrentUser):
 
 @router.get("/users", response_model=list[UserOut])
 def list_users(db: DB, user: CurrentUser):
-    return db.scalars(select(User).where(User.org_id == user.org_id).order_by(User.name)).all()
+    return db.scalars(select(User).where(User.org_id == user.org_id, User.deleted_at.is_(None)).order_by(User.name)).all()
 
 
 @router.post("/users", response_model=UserOut, status_code=201)

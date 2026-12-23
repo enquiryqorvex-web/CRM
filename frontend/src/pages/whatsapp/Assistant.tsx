@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Bot, Eye, Info, Plus, RotateCcw, Save, Send, ShieldCheck, SquareTerminal, UserRound, X } from "lucide-react";
 import { toast } from "sonner";
 import { Modal, PageHeader, PageLoader, Spinner } from "@/components/ui";
+import { HandoffSettings } from "@/components/whatsapp/HandoffSettings";
+import { KnowledgePanel } from "@/pages/aiSupport/Knowledge";
 import { WA_WALL, WaModeBanner } from "@/components/whatsapp/WaBits";
 import { errorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -207,6 +209,11 @@ export default function WaAssistantPage() {
     if (q.data && f === null) setF(q.data);
   }, [q.data, f]);
 
+  const ready = f !== null;
+  useEffect(() => {  // links to the knowledge base (#knowledge) scroll to it once the page is drawn
+    if (ready && window.location.hash === "#knowledge") setTimeout(() => document.getElementById("knowledge")?.scrollIntoView({ behavior: "smooth" }), 50);
+  }, [ready]);
+
   if (!f) return <PageLoader />;
   const ro = !isManager;
   const set = <K extends keyof WaAssistantCfg>(k: K, v: WaAssistantCfg[K]) => setF((s) => ({ ...s!, [k]: v }));
@@ -225,7 +232,7 @@ export default function WaAssistantPage() {
   return (
     <div className="animate-fade-in">
       <PageHeader
-        title="Auto-Reply AI"
+        title="AI Assistant"
         subtitle="Answers WhatsApp enquiries 24x7, collects lead details and hands over to your team."
         actions={
           isManager && (
@@ -287,7 +294,7 @@ export default function WaAssistantPage() {
                 onChange={(e) => set("business_info", e.target.value)}
               />
               <p className="mt-1.5 text-xs text-stone-500">
-                The assistant only says what is written here: products, price ranges, location, timings, offers and FAQs. Anything else goes to your team.
+                A short summary of your business. Put full price lists, FAQs and policies in the Knowledge base below; the assistant answers from both.
               </p>
             </div>
 
@@ -351,7 +358,7 @@ export default function WaAssistantPage() {
             <div>
               <p className="label">Hand-off keywords</p>
               <KeywordEditor value={f.handoff_keywords} onChange={(v) => set("handoff_keywords", v)} disabled={ro} />
-              <p className="mt-1.5 text-xs text-stone-500">If a customer's message contains one of these, the chat is flagged for a person and the assistant stops.</p>
+              <p className="mt-1.5 text-xs text-stone-500">If a customer's message contains one of these, the assistant stops and hands the chat to your team (see Hand-off below).</p>
             </div>
 
             <div className="divide-y divide-stone-100 rounded-xl border border-stone-200">
@@ -359,6 +366,8 @@ export default function WaAssistantPage() {
                 [
                   ["auto_create_leads", "Create a lead for every new WhatsApp contact", "Source is set to WhatsApp so you can track it."],
                   ["auto_fill_leads", "Fill lead details from the chat", "City, budget, requirement and your lead fields. Only empty fields are filled; nothing is overwritten."],
+                  ["approve_mode", "Approve mode", "AI replies wait as drafts in the Inbox until someone sends them. Good for the first week."],
+                  ["auto_ticket", "Open a ticket for complaints", "When a customer complains, a high-priority Support Desk ticket is created with the chat."],
                 ] as const
               ).map(([k, title, hint]) => (
                 <div key={k} className="flex items-center gap-4 p-4">
@@ -372,15 +381,19 @@ export default function WaAssistantPage() {
             </div>
           </div>
 
+          <KnowledgePanel />
+
+          <HandoffSettings f={f} set={set} ro={ro} Toggle={Toggle} />
+
           <div className="card p-5">
             <h3 className="mb-3 flex items-center gap-2 text-sm font-bold text-stone-900">
-              <ShieldCheck className="size-4 text-brand-600" /> How it hands over to your team
+              <ShieldCheck className="size-4 text-brand-600" /> Safety rules (always on)
             </h3>
             <ul className="space-y-2 text-sm text-stone-600">
               {[
                 "Customer asks for a person or a call, wants to book or pay, negotiates the price, complains, or asks something not in your business information.",
                 "It never invents prices, discounts, offers or dates. When unsure it says a team member will confirm.",
-                "On hand-off it sends a polite holding reply, flags the chat as Needs human in the Inbox and goes quiet. Replying from the Inbox clears the flag.",
+                "On hand-off it tells the customer the team will contact them, alerts the rep on WhatsApp, flags the chat as Needs human and goes quiet. Mark it handled in the Inbox to let the AI reply again.",
                 "Customers who send STOP are opted out: no assistant replies and no campaigns. START opts them back in.",
                 "It never asks for OTPs, card or bank details.",
               ].map((t) => (

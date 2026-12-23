@@ -19,7 +19,11 @@ export default function Login() {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
 
-  if (user) return <Navigate to="/" replace />;
+  if (user) {
+    const next = sessionStorage.getItem("after_login");
+    sessionStorage.removeItem("after_login");
+    return <Navigate to={next && next.startsWith("/") && !next.startsWith("//") ? next : "/"} replace />;
+  }
 
   async function submit(e: FormEvent) {
     e.preventDefault();

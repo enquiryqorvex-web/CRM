@@ -20,7 +20,6 @@ import { LogCallPanel } from "@/components/LogCallPanel";
 import { CallIntelligence } from "@/components/CallIntelligence";
 import { LiveCallCoach } from "@/components/LiveCallCoach";
 import { CallButton } from "@/components/CallDialer";
-import { useTelephonyStatus } from "@/lib/phone";
 import { LeadBriefCard } from "@/components/LeadBriefCard";
 import { Avatar, Modal, PageLoader, ScoreBadge } from "@/components/ui";
 import { api, errorMessage, type Activity, type Lead, type Stage } from "@/lib/api";
@@ -191,7 +190,6 @@ function Detail({ label, children, wide }: { label: string; children: React.Reac
 export default function LeadDetailPage() {
   const id = Number(useParams().id);
   const { user, isManager } = useAuth();
-  const telephony = useTelephonyStatus();
   const lead = useLead(id);
   const acts = useActivities(id);
   const callList = useLeadCalls(id);
@@ -291,7 +289,7 @@ export default function LeadDetailPage() {
           </div>
           <div className="flex w-full gap-2 sm:w-auto">
             <CallButton lead={l} />
-            <LeadContactBar lead={l} from={user?.name} hideCall={!!telephony.data?.enabled} className="flex flex-1 gap-2 max-sm:[&>a]:flex-1 max-sm:[&>a]:px-3 sm:flex-none" />
+            <LeadContactBar lead={l} from={user?.name} hideCall className="flex flex-1 gap-2 max-sm:[&>a]:flex-1 max-sm:[&>a]:px-3 sm:flex-none" />
             <button className="btn-outline px-3" onClick={() => setEditing(true)} title="Edit lead" aria-label="Edit lead">
               <Pencil className="size-4" />
             </button>

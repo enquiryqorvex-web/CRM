@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Link } from "react-router";
-import { CheckCircle2, FileAudio, Headphones, Headset, Loader2, Maximize2, Mic, MicOff, Minimize2, Phone, PhoneOff, X } from "lucide-react";
+import { CheckCircle2, Copy, FileAudio, Headphones, Headset, Loader2, Maximize2, Mic, MicOff, Minimize2, Phone, PhoneOff, Smartphone, Volume2, X } from "lucide-react";
 import { toast } from "sonner";
 import { LANGS, LiveCallCoach, type Lang } from "@/components/LiveCallCoach";
-import { Avatar } from "@/components/ui";
+import { LogCallPanel } from "@/components/LogCallPanel";
+import { Avatar, Modal } from "@/components/ui";
 import { errorMessage, type Lead } from "@/lib/api";
 import { STAGE_MAP } from "@/lib/constants";
 import { cn, phoneDisplay } from "@/lib/format";
@@ -25,11 +26,22 @@ function mmss(s: number) {
   return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 }
 
-/** "Call" button for the lead header. Hidden when calling is off or the lead has no number. */
+/** "Call" button for the lead header. With telephony: the CRM dialer. Without: a speaker call (the rep dials on their own
+    phone, puts it on speaker, and the laptop mic records and coaches). Hidden when the lead has no number. */
 export function CallButton({ lead, className }: { lead: Lead; className?: string }) {
   const status = useTelephonyStatus();
   const [open, setOpen] = useState(false);
-  if (!status.data?.enabled || !lead.phone) return null;
+  if (!lead.phone || status.isLoading) return null;
+  if (!status.data?.enabled) {
+    return (
+      <>
+        <button className={cn("btn-primary", className)} onClick={() => setOpen(true)} disabled={open} title="Call on your phone's speaker; the CRM records and coaches">
+          <Phone className="size-4" /> Call
+        </button>
+        {open && <SpeakerCall lead={lead} onClose={() => setOpen(false)} />}
+      </>
+    );
+  }
   return (
     <>
       <button className={cn("btn-primary", className)} onClick={() => setOpen(true)} disabled={open} title="Call from the CRM with a headset">
@@ -37,6 +49,101 @@ export function CallButton({ lead, className }: { lead: Lead; className?: string
       </button>
       {open && <CallScreen lead={lead} provider={status.data.provider} demo={status.data.demo} onClose={() => setOpen(false)} />}
     </>
+  );
+}
+
+/* ------------------------------------------------------------------ speaker call (no telephony) */
+function SpeakerCall({ lead, onClose }: { lead: Lead; onClose: () => void }) {
+  const [step, setStep] = useState<"dial" | "talk" | "log">("dial");
+  const [startedAt, setStartedAt] = useState<number | null>(null);
+  const [elapsed, setElapsed] = useState(0);
+  const [endedAt, setEndedAt] = useState<number | null>(null);
+  const [skipped, setSkipped] = useState(false); // didn't connect: no coach, just log it
+
+  useEffect(() => {
+    if (!startedAt || endedAt) return;
+    const t = setInterval(() => setElapsed((Date.now() - startedAt) / 1000), 500);
+    return () => clearInterval(t);
+  }, [startedAt, endedAt]);
+
+  const close = () => {
+    if (step === "talk" && !confirm("Close the call screen? Anything not saved from the live coach is lost.")) return;
+    onClose();
+  };
+  const dialed = () => {
+    setStartedAt(Date.now());
+    setStep("talk");
+  };
+  const ended = () => {
+    setEndedAt(Date.now());
+    setStep("log");
+  };
+  const copy = () => navigator.clipboard?.writeText(lead.phone ?? "").then(() => toast.success("Number copied"), () => undefined);
+
+  return (
+    <Modal open onClose={close} title="Call on speaker" width="max-w-3xl">
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-stone-50 p-4">
+          <Avatar name={lead.name} />
+          <div className="min-w-0 flex-1">
+            <p className="font-semibold text-stone-900">{lead.name}</p>
+            <p className="text-xs text-stone-500">{STAGE_MAP[lead.stage]?.label}{lead.requirement ? ` · ${lead.requirement}` : ""}</p>
+          </div>
+          <div className="text-right">
+            <p className="text-2xl font-bold tabular-nums tracking-wide text-stone-900">{phoneDisplay(lead.phone ?? "")}</p>
+            <div className="mt-1 flex justify-end gap-1.5">
+              <button className="btn-ghost px-2 py-1 text-xs" onClick={copy}><Copy className="size-3.5" /> Copy</button>
+              <a href={`tel:${lead.phone}`} className="btn-ghost px-2 py-1 text-xs" title="On a phone, this opens the dialer"><Smartphone className="size-3.5" /> Open dialer</a>
+            </div>
+          </div>
+          {step !== "dial" && (
+            <div className={cn("w-full rounded-xl px-3 py-2 text-center text-sm font-semibold sm:w-auto", step === "talk" ? "bg-emerald-50 text-emerald-700" : "bg-stone-100 text-stone-600")}>
+              {step === "talk" ? "On call" : "Call ended"} · <span className="tabular-nums">{mmss(elapsed)}</span>
+            </div>
+          )}
+        </div>
+
+        {step === "dial" && (
+          <>
+            <ol className="space-y-3">
+              {[
+                [Smartphone, "Dial the number above on your mobile."],
+                [Volume2, "Put the phone on speaker and keep it near the laptop."],
+                [Mic, "When the customer answers, press Start in the live coach. It writes down the call and tells you what to say next."],
+              ].map(([Icon, text], i) => {
+                const I = Icon as typeof Phone;
+                return (
+                  <li key={i} className="flex items-start gap-3 text-sm text-stone-700">
+                    <span className="grid size-7 shrink-0 place-items-center rounded-full bg-brand-50 text-brand-700"><I className="size-4" /></span>
+                    <span className="pt-1">{text as string}</span>
+                  </li>
+                );
+              })}
+            </ol>
+            <div className="flex flex-wrap justify-end gap-2">
+              <button className="btn-outline" onClick={() => { setSkipped(true); ended(); }}>Didn't connect, just log it</button>
+              <button className="btn-primary" onClick={dialed}><Phone className="size-4" /> I've dialed, start</button>
+            </div>
+          </>
+        )}
+
+        {/* Kept mounted after the call ends, so the coach's transcript can still be saved for the AI analysis. */}
+        {step !== "dial" && !skipped && <LiveCallCoach lead={lead} compact />}
+
+        {step === "talk" && (
+          <div className="flex justify-end">
+            <button className="btn-primary bg-rose-600 hover:bg-rose-700" onClick={ended}><PhoneOff className="size-4" /> Call ended</button>
+          </div>
+        )}
+
+        {step === "log" && (
+          <div className="rounded-2xl border border-stone-200 p-4">
+            <p className="mb-3 text-sm font-semibold text-stone-900">How did the call go?</p>
+            <LogCallPanel lead={lead} initialMinutes={elapsed > 5 ? elapsed / 60 : undefined} submitLabel="Save call" onDone={onClose} />
+          </div>
+        )}
+      </div>
+    </Modal>
   );
 }
 

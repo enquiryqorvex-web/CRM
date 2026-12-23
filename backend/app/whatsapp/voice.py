@@ -31,6 +31,7 @@ from app.lead_fields import fields_for
 from app.models import Activity, ActivityType, Lead, Organization
 from app.wa_models import WaAccount, WaConversation, WaMessage
 from app.whatsapp import ai as wai
+from app.whatsapp import handoff
 from app.whatsapp.meta import MetaClient, MetaError
 
 log = logging.getLogger("qorvex.whatsapp")
@@ -242,14 +243,18 @@ def process(msg_id: int, reply: bool = False) -> None:
                 lead.tags = [*(lead.tags or []), "whatsapp-hot"]
             lead.score = compute_score(lead)
         words = transcript.lower()
-        if conv and (ins.needs_human or any(k.strip() and k.strip().lower() in words for k in (acc.handoff_keywords or []))):
-            conv.needs_human = True
+        hand = bool(conv and (ins.needs_human or any(k.strip() and k.strip().lower() in words for k in (acc.handoff_keywords or []))))
         m.voice = {
             **m.voice, "status": "done", "error": None, "model": model, "summary": ins.summary, "language": ins.language,
             "intent": ins.intent, "interest": ins.interest, "sentiment": ins.sentiment, "captured": captured, "applied": applied,
             "next_step": ins.next_step, "suggested_reply": ins.suggested_reply, "needs_human": ins.needs_human, "reason": ins.reason,
         }
         db.commit()
-        if reply and conv:
+        if hand and reply:  # the bot was going to answer: it hands over instead, and the rep gets an alert
+            handoff.hand_off(db, acc, conv, "voice", purpose=ins.summary)
+        elif hand:
+            conv.needs_human = True
+            db.commit()
+        elif reply and conv:
             svc.assistant_reply(conv.id)  # flows / AI assistant now answer what the customer actually said
 

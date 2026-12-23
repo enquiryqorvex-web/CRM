@@ -20,11 +20,12 @@ const TYPES: { key: ActivityType; label: string; icon: typeof Phone }[] = [
   { key: "whatsapp", label: "WhatsApp", icon: MessageCircle },
 ];
 
-export function LogCallPanel({ lead, onDone, submitLabel = "Save" }: { lead: Lead; onDone?: () => void; submitLabel?: string }) {
+export function LogCallPanel({ lead, onDone, submitLabel = "Save", initialMinutes }: { lead: Lead; onDone?: () => void; submitLabel?: string; initialMinutes?: number }) {
+  const startMinutes = initialMinutes ? String(Math.max(0.5, Math.round(initialMinutes * 2) / 2)) : "";
   const [type, setType] = useState<ActivityType>("call");
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [notes, setNotes] = useState("");
-  const [minutes, setMinutes] = useState("");
+  const [minutes, setMinutes] = useState(startMinutes);
   const [stage, setStage] = useState<Stage>(lead.stage);
   const [lostReason, setLostReason] = useState("");
   const [followup, setFollowup] = useState<string>(""); // datetime-local value
@@ -36,7 +37,7 @@ export function LogCallPanel({ lead, onDone, submitLabel = "Save" }: { lead: Lea
     setType("call");
     setOutcome(null);
     setNotes("");
-    setMinutes("");
+    setMinutes(startMinutes);
     setStage(lead.stage);
     setLostReason("");
     setFollowup("");

@@ -22,7 +22,7 @@ from app.core.security import hash_password
 from app.deps import DB, CurrentUser, Manager, is_manager
 from app.hr import LEAVE_TYPES, QUOTA_TYPES, hours_between, leave_days, normalize_holiday, parse_hhmm, settings_for
 from app.hr_db import approved_leaves_on, day_leave, org_of, today_for, user_in_org
-from app.models import Activity, ActivityType, Attendance, CallOutcome, Department, Lead, LeaveApproval, LeaveRequest, LeaveStatus, Organization, Role, Stage, User
+from app.models import Activity, ActivityType, Attendance, CallOutcome, Department, Lead, LeaveApproval, LeaveRequest, LeaveStatus, Organization, Role, Stage, Task, User
 
 router = APIRouter(prefix="/api/hr", tags=["hr"])
 
@@ -355,7 +355,7 @@ def _employee_out(u: User, deps: dict[int, str], names: dict[int, str], att: Att
 def list_employees(db: DB, user: CurrentUser):
     org = org_of(db, user)
     today = today_for(org)
-    users = db.scalars(select(User).where(User.org_id == user.org_id).order_by(User.is_active.desc(), User.name)).all()
+    users = db.scalars(select(User).where(User.org_id == user.org_id, User.deleted_at.is_(None)).order_by(User.is_active.desc(), User.name)).all()
     deps = {d.id: d.name for d in db.scalars(select(Department).where(Department.org_id == user.org_id))}
     names = {u.id: u.name for u in users}
     att = {a.user_id: a for a in db.scalars(select(Attendance).where(Attendance.org_id == user.org_id, Attendance.day == today))}
@@ -385,6 +385,84 @@ def update_employee(user_id: int, body: EmployeeUpdate, db: DB, user: Manager):
         setattr(u, k, v)
     db.commit()
     return next(e for e in list_employees(db, user) if e["id"] == u.id)
+
+
+def _workload(db: Session, u: User) -> dict[str, int]:
+    """What a person still owns, which has to go to someone else before they are removed."""
+    from app.integration_models import Integration
+    from app.ticket_models import Ticket, TicketStatus
+    from app.wa_models import WaConversation
+
+    n = lambda q: db.scalar(select(func.count()).select_from(q.subquery())) or 0  # noqa: E731
+    return {
+        "leads": n(select(Lead.id).where(Lead.org_id == u.org_id, Lead.owner_id == u.id)),
+        "open_tasks": n(select(Task.id).where(Task.org_id == u.org_id, Task.assignee_id == u.id, Task.done.is_(False))),
+        "chats": n(select(WaConversation.id).where(WaConversation.org_id == u.org_id, WaConversation.assigned_to == u.id)),
+        "open_tickets": n(select(Ticket.id).where(Ticket.org_id == u.org_id, Ticket.assignee_id == u.id,
+                                                   Ticket.status.in_([TicketStatus.open, TicketStatus.in_progress]))),
+        "integrations": n(select(Integration.id).where(Integration.org_id == u.org_id, Integration.owner_id == u.id)),
+    }
+
+
+@router.get("/employees/{user_id}/workload")
+def employee_workload(user_id: int, db: DB, user: CurrentUser):
+    require_admin(user)
+    return _workload(db, user_in_org(db, user, user_id))
+
+
+@router.delete("/employees/{user_id}")
+def delete_employee(user_id: int, db: DB, user: CurrentUser, transfer_to: int | None = None):
+    """Remove a person (admin only). Their leads, open tasks, WhatsApp chats and open tickets go to `transfer_to`; their
+    login is closed for good and they leave every list. Calls, notes and attendance keep their name, so reports stay true."""
+    from app.integration_models import Integration
+    from app.ticket_models import Ticket, TicketStatus
+    from app.wa_models import WaConversation
+
+    require_admin(user)
+    u = user_in_org(db, user, user_id)
+    if u.id == user.id:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "You can't delete your own account")
+    work = _workload(db, u)
+    target = None
+    if transfer_to is not None:
+        target = user_in_org(db, user, transfer_to)
+        if target.id == u.id or not target.is_active:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Pick an active person to take over")
+    elif any(work.values()):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"Pick who takes over {u.name}'s leads and tasks")
+
+    if target:
+        tid, org = target.id, u.org_id
+        for q in (
+            select(Lead).where(Lead.org_id == org, Lead.owner_id == u.id),
+            select(Task).where(Task.org_id == org, Task.assignee_id == u.id, Task.done.is_(False)),
+        ):
+            for row in db.scalars(q):
+                if isinstance(row, Lead):
+                    row.owner_id = tid
+                else:
+                    row.assignee_id = tid
+        for conv in db.scalars(select(WaConversation).where(WaConversation.org_id == org, WaConversation.assigned_to == u.id)):
+            conv.assigned_to = tid
+        for t in db.scalars(select(Ticket).where(Ticket.org_id == org, Ticket.assignee_id == u.id,
+                                                 Ticket.status.in_([TicketStatus.open, TicketStatus.in_progress]))):
+            t.assignee_id = tid
+        for i in db.scalars(select(Integration).where(Integration.org_id == org)):
+            if i.owner_id == u.id:
+                i.owner_id = tid
+            if u.id in (i.assign_user_ids or []):  # the new person takes their place in the round robin
+                rest = [x for x in i.assign_user_ids if x != u.id]
+                i.assign_user_ids = rest if tid in rest else [*rest, tid]
+    for other in db.scalars(select(User).where(User.org_id == u.org_id, User.reports_to_id == u.id)):
+        other.reports_to_id = target.id if target else None
+
+    u.is_active = False
+    u.deleted_at = utcnow()
+    u.presence = "offline"
+    u.email = f"removed-{u.id}-{uuid.uuid4().hex[:8]}@deleted.invalid"  # frees the email so it can be used again
+    u.password_hash = hash_password(uuid.uuid4().hex)
+    db.commit()
+    return {"ok": True, "moved_to": target.name if target else None, "moved": work}
 
 
 @router.post("/employees/{user_id}/password", status_code=204)

@@ -45,7 +45,7 @@ export interface WaConversation {
   window_closes_at: string | null;
 }
 
-export type WaMsgStatus = "received" | "queued" | "sent" | "delivered" | "read" | "failed";
+export type WaMsgStatus = "received" | "queued" | "sent" | "delivered" | "read" | "failed" | "draft";
 export interface WaMessage {
   id: number;
   direction: "in" | "out";
@@ -59,6 +59,31 @@ export interface WaMessage {
   created_at: string;
   voice: WaVoice | null;
   has_audio: boolean;
+  /** Incoming photo / video / document that can be opened (fetchWaMedia) */
+  has_media: boolean;
+  media_mime: string | null;
+}
+
+/** The bot handed this chat to a person: who got the WhatsApp alert and what happened. */
+export interface WaHandoff {
+  id: number;
+  reason: string;
+  reason_label: string;
+  purpose: string | null;
+  user_id: number | null;
+  user_name: string | null;
+  status: "sent" | "failed" | "no_phone" | "no_template" | "off" | "pending";
+  error: string | null;
+  outcome: string | null;
+  done_at: string | null;
+  created_at: string;
+}
+export interface WaHandoffSetup {
+  template: WaTemplate | null;
+  app_url: string;
+  app_url_fixed: boolean;
+  business_phone: string | null;
+  people: { id: number; name: string; role: string; phone: string | null; has_whatsapp_number: boolean }[];
 }
 
 /** Voice Note Intelligence result on an incoming voice note. */
@@ -97,6 +122,18 @@ export interface WaAssistantCfg {
   system_prompt: string | null;
   auto_create_leads: boolean;
   auto_fill_leads: boolean;
+  handoff_alerts: boolean;
+  /** Bot replies before a person takes over (0 = no limit) */
+  handoff_after: number;
+  handoff_on_hot: boolean;
+  handoff_message: string | null;
+  /** AI Support: AI replies wait as drafts until staff approve them */
+  approve_mode: boolean;
+  /** A customer complaint opens a Support Desk ticket */
+  auto_ticket: boolean;
+  /** Dashboard: staff minutes one AI reply saves, and ₹ per staff hour */
+  minutes_per_reply: number;
+  staff_hourly_cost: number;
 }
 
 export interface WaAssistantReply {
@@ -345,7 +382,8 @@ export function useWaInbox(filter: InboxFilter, q: string) {
 export function useWaThread(id: number | null) {
   return useQuery({
     queryKey: K.thread(id ?? 0),
-    queryFn: async () => (await api.get<{ conversation: WaConversation; messages: WaMessage[] }>(`/api/whatsapp/conversations/${id}`)).data,
+    queryFn: async () =>
+      (await api.get<{ conversation: WaConversation; messages: WaMessage[]; handoff: WaHandoff | null }>(`/api/whatsapp/conversations/${id}`)).data,
     enabled: !!id,
     refetchInterval: 4_000,
   });
@@ -407,6 +445,55 @@ export function useWaSimulateVoice() {
     onSuccess: () => inv(),
   });
 }
+export function useWaApproveDraft() {
+  const inv = useInvalidateWa();
+  return useMutation({
+    mutationFn: async ({ id, text }: { id: number; text?: string }) => (await api.post<WaMessage>(`/api/whatsapp/messages/${id}/approve`, { text })).data,
+    onSuccess: () => inv(),
+  });
+}
+export function useWaDiscardDraft() {
+  const inv = useInvalidateWa();
+  return useMutation({ mutationFn: async (id: number) => api.delete(`/api/whatsapp/messages/${id}`), onSuccess: () => inv() });
+}
+
+export function useWaSimulateMedia() {
+  const inv = useInvalidateWa();
+  return useMutation({
+    mutationFn: async (body: { phone: string; name?: string; caption?: string; file: File }) => {
+      const fd = new FormData();
+      fd.append("phone", body.phone);
+      if (body.name) fd.append("name", body.name);
+      if (body.caption) fd.append("caption", body.caption);
+      fd.append("file", body.file, body.file.name);
+      return (await api.post<WaConversation>("/api/whatsapp/simulate/media", fd)).data;
+    },
+    onSuccess: () => inv(),
+  });
+}
+/** A photo / video / document the customer sent, as an object URL (needs the auth header). */
+export async function fetchWaMedia(msgId: number): Promise<string> {
+  const r = await api.get<Blob>(`/api/whatsapp/messages/${msgId}/media`, { responseType: "blob" });
+  return URL.createObjectURL(r.data);
+}
+
+export function useWaHandoffSetup() {
+  return useQuery({
+    queryKey: ["wa", "handoff-setup"],
+    queryFn: async () => (await api.get<WaHandoffSetup>("/api/whatsapp/handoff/setup", { params: { app_url: window.location.origin } })).data,
+  });
+}
+export function useCreateWaHandoffTemplate() {
+  const inv = useInvalidateWa();
+  return useMutation({
+    mutationFn: async () => (await api.post<WaTemplate>("/api/whatsapp/handoff/template", { app_url: window.location.origin })).data,
+    onSuccess: () => inv(),
+  });
+}
+export function useTestWaHandoff() {
+  return useMutation({ mutationFn: async () => (await api.post<WaHandoff>("/api/whatsapp/handoff/test")).data });
+}
+
 export function useWaVoiceRetry() {
   const inv = useInvalidateWa();
   return useMutation({
@@ -720,5 +807,65 @@ export const FLOW_JSON_SAMPLE = `{
 export function useWaFlowFromJson() {
   return useMutation({
     mutationFn: async (json_text: string) => (await api.post<WaFlowIn>("/api/whatsapp/flows/from-json", { json_text })).data,
+  });
+}
+
+// ------------------------------------------------------------------ contacts (everyone you message or who messages you)
+export interface WaContactRow {
+  id: number;
+  name: string | null;
+  wa_id: string;
+  email: string | null;
+  tags: string[];
+  notes: string | null;
+  lead_id: number | null;
+  lead_name: string | null;
+  lead_stage: Stage | null;
+  assignee_name: string | null;
+  opted_out: boolean;
+  /** How they came in: Messaged you | You messaged | Broadcast | API | Added */
+  source: string;
+  messages: number;
+  last_message_at: string | null;
+  last_preview: string | null;
+  created_at: string;
+}
+export type WaContactShow = "all" | "leads" | "not_leads" | "opted_out" | "never_messaged";
+export function useWaContacts(p: { q?: string; tag?: string; show: WaContactShow; offset: number }) {
+  return useQuery({
+    queryKey: ["wa", "contacts", p],
+    queryFn: async () =>
+      (await api.get<{ items: WaContactRow[]; total: number; tags: string[] }>("/api/whatsapp/contacts", {
+        params: { q: p.q || undefined, tag: p.tag || undefined, show: p.show, offset: p.offset, limit: 50 },
+      })).data,
+    placeholderData: keepPreviousData,
+  });
+}
+export function useAddWaContact() {
+  const inv = useInvalidateWa();
+  return useMutation({
+    mutationFn: async (body: { name?: string; phone: string; email?: string; tags: string[]; notes?: string }) =>
+      (await api.post<WaContactRow>("/api/whatsapp/contacts", body)).data,
+    onSuccess: () => inv(),
+  });
+}
+export function useEditWaContact() {
+  const inv = useInvalidateWa();
+  return useMutation({
+    mutationFn: async ({ id, ...body }: { id: number; name?: string | null; email?: string | null; tags?: string[]; notes?: string | null; opted_out?: boolean }) =>
+      (await api.patch<WaContactRow>(`/api/whatsapp/contacts/${id}`, body)).data,
+    onSuccess: () => inv(),
+  });
+}
+export function useDeleteWaContact() {
+  const inv = useInvalidateWa();
+  return useMutation({ mutationFn: async (id: number) => api.delete(`/api/whatsapp/contacts/${id}`), onSuccess: () => inv() });
+}
+export function useImportWaContacts() {
+  const inv = useInvalidateWa();
+  return useMutation({
+    mutationFn: async (body: { contacts: { name?: string | null; phone: string }[]; tags: string[] }) =>
+      (await api.post<{ added: number; updated: number; invalid: number }>("/api/whatsapp/contacts/import", body)).data,
+    onSuccess: () => inv(),
   });
 }

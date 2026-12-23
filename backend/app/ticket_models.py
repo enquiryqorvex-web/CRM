@@ -38,6 +38,7 @@ CATEGORIES: dict[str, list[tuple[str, str]]] = {
         ("leads", "Leads"),
         ("calls", "Calls"),
         ("whatsapp", "WhatsApp"),
+        ("customer_complaint", "Customer complaint (WhatsApp)"),
         ("attendance", "Attendance / HR"),
         ("billing", "Billing / wallet"),
         ("other", "Other"),

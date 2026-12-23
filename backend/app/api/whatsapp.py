@@ -22,12 +22,13 @@ from app.core.config import get_settings
 from app.core.database import utcnow
 from app.deps import DB, CurrentUser, Manager, is_manager
 from app.lead_fields import fields_for
-from app.models import Activity, ActivityType, Lead, Organization, Stage, User
+from app.models import Activity, ActivityType, CallOutcome, Lead, Organization, Stage, User
 from app.services import compute_score
-from app.wa_models import WaAccount, WaCampaign, WaConversation, WaFlow, WaMessage, WaRecipient, WaTemplate
+from app.wa_models import WaAccount, WaCampaign, WaConversation, WaFlow, WaHandoff, WaMessage, WaRecipient, WaTemplate
 from app.whatsapp import ai as wai
 from app.whatsapp import flow_masters as fm
 from app.whatsapp import flows
+from app.whatsapp import handoff
 from app.whatsapp import service as svc
 from app.whatsapp import voice as wvoice
 from app.whatsapp.crypto import decrypt, encrypt, hash_key
@@ -180,10 +181,13 @@ async def receive_webhook(request: Request, bg: BackgroundTasks, db: DB, x_hub_s
             if not hmac.compare_digest(good, x_hub_signature_256):
                 raise HTTPException(403, "Bad signature")
     voice_jobs: list[tuple[int, bool]] = []
-    for conv_id in svc.handle_webhook(db, payload, voice_jobs):
+    handoffs: list[tuple[int, str, str | None]] = []
+    for conv_id in svc.handle_webhook(db, payload, voice_jobs, handoffs):
         bg.add_task(svc.assistant_reply, conv_id)
     for msg_id, reply in voice_jobs:
         bg.add_task(wvoice.process, msg_id, reply)
+    for conv_id, reason, mtype in handoffs:
+        bg.add_task(handoff.run, conv_id, reason, mtype)
     return {"ok": True}
 
 
@@ -222,6 +226,8 @@ class MsgOut(BaseModel):
     created_at: datetime
     voice: dict | None = None  # Voice Note Intelligence (incoming audio)
     has_audio: bool = False
+    has_media: bool = False  # incoming photo / video / document that can be opened (GET /messages/{id}/media)
+    media_mime: str | None = None
 
 
 def _conv_out(c: WaConversation) -> ConvOut:
@@ -240,7 +246,9 @@ def _msg_out(m: WaMessage) -> MsgOut:
         voice = {k: v for k, v in m.voice.items() if k != "file"}
     return MsgOut(id=m.id, direction=m.direction, type=m.type, body=m.body, template_name=m.template_name, status=m.status,
                   error=m.error, sender=m.sender, user_name=m.user.name if m.user else None, created_at=m.created_at,
-                  voice=voice, has_audio=bool(m.voice and m.voice.get("file")) or (m.type == "audio" and bool(m.media_id)))
+                  voice=voice, has_audio=bool(m.voice and m.voice.get("file")) or (m.type == "audio" and bool(m.media_id)),
+                  has_media=m.type in MEDIA_TYPES and (bool(m.media_id) or _media_path(m) is not None),
+                  media_mime=m.media_mime if m.type in MEDIA_TYPES else None)
 
 
 def _scoped(user: User):
@@ -265,7 +273,7 @@ class InboxOut(BaseModel):
 @router.get("/conversations", response_model=InboxOut)
 def list_conversations(db: DB, user: CurrentUser, q: str | None = None,
                        filter: Literal["all", "unread", "needs_human", "mine", "unassigned", "closed"] = "all", limit: int = Query(100, le=300)):
-    base = _scoped(user)
+    base = _scoped(user).where(WaConversation.last_message_at.is_not(None))  # a contact with no messages yet isn't a chat
     sub = base.subquery()
     counts = {
         "all": db.scalar(select(func.count()).select_from(sub).where(sub.c.status == "open")) or 0,
@@ -299,6 +307,7 @@ def list_conversations(db: DB, user: CurrentUser, q: str | None = None,
 class ThreadOut(BaseModel):
     conversation: ConvOut
     messages: list[MsgOut]
+    handoff: "HandoffOut | None" = None
 
 
 @router.get("/conversations/{conv_id}", response_model=ThreadOut)
@@ -308,7 +317,8 @@ def get_thread(conv_id: int, db: DB, user: CurrentUser, mark_read: bool = True):
     if mark_read and c.unread:
         c.unread = 0
         db.commit()
-    return ThreadOut(conversation=_conv_out(c), messages=[_msg_out(m) for m in reversed(msgs)])
+    h = handoff.latest(db, c.id)
+    return ThreadOut(conversation=_conv_out(c), messages=[_msg_out(m) for m in reversed(msgs)], handoff=_handoff_out(h) if h else None)
 
 
 class TextIn(BaseModel):
@@ -323,6 +333,7 @@ def send_message(conv_id: int, body: TextIn, db: DB, user: CurrentUser):
         m = svc.send_text(db, acc, c, body.text.strip(), sender="user", user_id=user.id)
     except svc.SendError as e:
         raise _err(e) from e
+    svc.drop_drafts(db, c.id)  # a person wrote their own reply: the AI's draft is no longer needed
     if c.assigned_to is None:
         c.assigned_to = user.id
     c.needs_human = False
@@ -445,9 +456,12 @@ def simulate_incoming(body: SimulateIn, bg: BackgroundTasks, db: DB, user: Curre
     wa = svc.wa_digits(body.phone)
     if not wa:
         raise HTTPException(422, "Enter a valid mobile number")
-    c, reply = svc.ingest_inbound(db, acc, wa, body.name, body.text.strip())
+    jobs: list[tuple[int, str, str | None]] = []
+    c, reply = svc.ingest_inbound(db, acc, wa, body.name, body.text.strip(), handoffs=jobs)
     if reply:
         bg.add_task(svc.assistant_reply, c.id)
+    for conv_id, reason, mtype in jobs:
+        bg.add_task(handoff.run, conv_id, reason, mtype)
     return _conv_out(c)
 
 
@@ -513,6 +527,307 @@ def voice_retry(msg_id: int, bg: BackgroundTasks, db: DB, user: CurrentUser):
     return _msg_out(m)
 
 
+# ------------------------------------------------------------------ approve mode: AI drafts
+class ApproveIn(BaseModel):
+    text: str | None = Field(default=None, max_length=4096)  # edited text; empty = send the draft as it is
+
+
+def _draft(db, user: User, msg_id: int) -> WaMessage:
+    m = db.scalar(select(WaMessage).where(WaMessage.id == msg_id, WaMessage.org_id == user.org_id, WaMessage.status == "draft"))
+    if not m:
+        raise HTTPException(404, "This draft was already sent or replaced")
+    _conv(db, user, m.conversation_id)
+    return m
+
+
+@router.post("/messages/{msg_id}/approve", response_model=MsgOut)
+def approve_draft(msg_id: int, body: ApproveIn, db: DB, user: CurrentUser):
+    """Approve mode: send the AI's draft reply (edited or as it is)."""
+    m = _draft(db, user, msg_id)
+    c = db.get(WaConversation, m.conversation_id)
+    text = (body.text or "").strip() or (m.body or "")
+    db.delete(m)
+    db.flush()
+    try:
+        sent = svc.send_text(db, svc.get_account(db, user.org_id), c, text, sender="assistant", user_id=user.id)
+    except svc.SendError as e:
+        db.rollback()
+        raise _err(e) from e
+    return _msg_out(sent)
+
+
+@router.delete("/messages/{msg_id}", status_code=204)
+def discard_draft(msg_id: int, db: DB, user: CurrentUser):
+    db.delete(_draft(db, user, msg_id))
+    db.commit()
+
+
+# ------------------------------------------------------------------ photos, videos, documents
+MEDIA_TYPES = ("image", "video", "document", "sticker")
+MEDIA_MAX = 16 * 1024 * 1024
+MEDIA_EXT = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif", "video/mp4": ".mp4",
+             "video/3gpp": ".3gp", "application/pdf": ".pdf", "text/plain": ".txt", "application/msword": ".doc",
+             "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
+             "application/vnd.ms-excel": ".xls", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx"}
+SIM_MEDIA = {"image/jpeg", "image/png", "image/webp", "application/pdf"}
+
+
+def _media_dir(org_id: int):
+    from pathlib import Path
+
+    d = Path(get_settings().upload_dir) / "wa_media" / str(org_id)
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _media_path(m: WaMessage):
+    found = sorted(_media_dir(m.org_id).glob(f"{m.id}.*"))
+    return found[0] if found else None
+
+
+def _save_media(m: WaMessage, data: bytes, mime: str | None) -> None:
+    ext = MEDIA_EXT.get((mime or "").split(";")[0].strip().lower(), ".bin")
+    (_media_dir(m.org_id) / f"{m.id}{ext}").write_bytes(data)
+
+
+@router.get("/messages/{msg_id}/media")
+def message_media(msg_id: int, db: DB, user: CurrentUser):
+    """Open a photo / video / document the customer sent (downloaded from Meta the first time, then kept)."""
+    m = db.scalar(select(WaMessage).where(WaMessage.id == msg_id, WaMessage.org_id == user.org_id, WaMessage.type.in_(MEDIA_TYPES)))
+    if not m:
+        raise HTTPException(404, "File not found")
+    _conv(db, user, m.conversation_id)  # reps: only their own chats
+    path = _media_path(m)
+    if path is None and m.media_id:
+        try:
+            data, mime = MetaClient(svc.get_account(db, user.org_id)).download_media(m.media_id, MEDIA_MAX)
+        except MetaError as e:
+            raise HTTPException(502, e.message) from e
+        if not m.media_mime:
+            m.media_mime = mime
+            db.commit()
+        _save_media(m, data, mime or m.media_mime)
+        path = _media_path(m)
+    if path is None:
+        raise HTTPException(404, "This file isn't available any more")
+    mime = (m.media_mime or "application/octet-stream").split(";")[0]
+    if mime not in MEDIA_EXT:  # never let a customer's file render as a web page in the CRM
+        mime = "application/octet-stream"
+    return FileResponse(path, media_type=mime, headers={"X-Content-Type-Options": "nosniff"})
+
+
+@router.post("/simulate/media", response_model=ConvOut)
+async def simulate_media(bg: BackgroundTasks, db: DB, user: CurrentUser, file: UploadFile = File(...), phone: str = Form(...),
+                         name: str | None = Form(None), caption: str | None = Form(None, max_length=1000)):
+    """Test mode: pretend a customer sent a photo or PDF, to try the inbox and the hand-off to the team."""
+    acc = svc.get_account(db, user.org_id)
+    if acc.mode == "live":
+        raise HTTPException(409, "Simulator works in test mode only.")
+    wa = svc.wa_digits(phone)
+    if not wa:
+        raise HTTPException(422, "Enter a valid mobile number")
+    mime = (file.content_type or "").split(";")[0].lower()
+    if mime not in SIM_MEDIA:
+        raise HTTPException(422, "Choose a JPG, PNG, WEBP photo or a PDF")
+    data = await file.read(MEDIA_MAX + 1)
+    if not data:
+        raise HTTPException(422, "The file is empty")
+    if len(data) > MEDIA_MAX:
+        raise HTTPException(413, "Files can be at most 16 MB")
+    mtype = "document" if mime == "application/pdf" else "image"
+    cap = (caption or "").strip() or (file.filename if mtype == "document" else "") or ""
+    jobs: list[tuple[int, str, str | None]] = []
+    c, reply = svc.ingest_inbound(db, acc, wa, (name or "").strip() or None, f"[{mtype}] {cap}".strip(), mtype=mtype,
+                                  media_mime=mime, handoffs=jobs)
+    m = db.scalar(select(WaMessage).where(WaMessage.conversation_id == c.id, WaMessage.direction == "in").order_by(WaMessage.id.desc()).limit(1))
+    if m:
+        _save_media(m, data, mime)
+    if reply:
+        bg.add_task(svc.assistant_reply, c.id)
+    for conv_id, reason, mt in jobs:
+        bg.add_task(handoff.run, conv_id, reason, mt)
+    return _conv_out(c)
+
+
+# ================================================================== contacts
+SOURCE = {"customer": "Messaged you", "campaign": "Broadcast", "api": "API", "user": "You messaged", "assistant": "You messaged",
+          "flow": "You messaged"}
+
+
+class ContactOut(BaseModel):
+    id: int
+    name: str | None
+    wa_id: str
+    email: str | None
+    tags: list[str]
+    notes: str | None
+    lead_id: int | None
+    lead_name: str | None
+    lead_stage: str | None
+    assignee_name: str | None
+    opted_out: bool
+    source: str
+    messages: int
+    last_message_at: datetime | None
+    last_preview: str | None
+    created_at: datetime
+
+
+class ContactList(BaseModel):
+    items: list[ContactOut]
+    total: int
+    tags: list[str]  # every tag in use, for the filter
+
+
+def _contact_out(c: WaConversation, first: str | None, n: int) -> ContactOut:
+    return ContactOut(id=c.id, name=c.name, wa_id=c.wa_id, email=c.email, tags=c.tags or [], notes=c.notes, lead_id=c.lead_id,
+                      lead_name=c.lead.name if c.lead else None, lead_stage=c.lead.stage if c.lead else None,
+                      assignee_name=c.assignee.name if c.assignee else None, opted_out=c.opted_out, source=SOURCE.get(first or "", "Added"),
+                      messages=n, last_message_at=c.last_message_at, last_preview=c.last_preview, created_at=c.created_at)
+
+
+def _contact_extras(db, ids: list[int]) -> tuple[dict[int, str], dict[int, int]]:
+    """First message's sender (how the contact came in) and message count, for a page of contacts."""
+    if not ids:
+        return {}, {}
+    counts = dict(db.execute(select(WaMessage.conversation_id, func.count()).where(WaMessage.conversation_id.in_(ids), WaMessage.status != "draft")
+                             .group_by(WaMessage.conversation_id)).all())
+    firsts = select(WaMessage.conversation_id, func.min(WaMessage.id).label("mid")).where(WaMessage.conversation_id.in_(ids)).group_by(WaMessage.conversation_id).subquery()
+    senders = dict(db.execute(select(WaMessage.conversation_id, WaMessage.sender).join(firsts, firsts.c.mid == WaMessage.id)).all())
+    return senders, counts
+
+
+def _clean_tags(tags: list[str] | None) -> list[str]:
+    return list(dict.fromkeys(t.strip().lower()[:30] for t in (tags or []) if t and t.strip()))[:15]
+
+
+@router.get("/contacts", response_model=ContactList)
+def list_contacts(db: DB, user: CurrentUser, q: str | None = None, tag: str | None = None,
+                  show: Literal["all", "leads", "not_leads", "opted_out", "never_messaged"] = "all",
+                  limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)):
+    """Everyone you've messaged or who messaged you (and contacts added by hand or imported)."""
+    qq = _scoped(user)
+    if q and q.strip():
+        like, digits = f"%{q.strip()}%", re.sub(r"[^0-9]", "", q)
+        qq = qq.where(or_(WaConversation.name.ilike(like), WaConversation.email.ilike(like), WaConversation.notes.ilike(like),
+                          WaConversation.wa_id.like(f"%{digits or '~'}%")))
+    if show == "leads":
+        qq = qq.where(WaConversation.lead_id.is_not(None))
+    elif show == "not_leads":
+        qq = qq.where(WaConversation.lead_id.is_(None))
+    elif show == "opted_out":
+        qq = qq.where(WaConversation.opted_out.is_(True))
+    elif show == "never_messaged":
+        qq = qq.where(WaConversation.last_message_at.is_(None))
+    rows = db.scalars(qq.order_by(WaConversation.last_message_at.desc().nulls_last(), WaConversation.id.desc())).all()
+    if tag:
+        rows = [c for c in rows if tag in (c.tags or [])]
+    all_tags = sorted({t for c in db.scalars(_scoped(user).where(WaConversation.tags.is_not(None))) for t in (c.tags or [])})
+    page = rows[offset: offset + limit]
+    senders, counts = _contact_extras(db, [c.id for c in page])
+    return ContactList(items=[_contact_out(c, senders.get(c.id), counts.get(c.id, 0)) for c in page], total=len(rows), tags=all_tags)
+
+
+class ContactIn(BaseModel):
+    name: str | None = Field(default=None, max_length=200)
+    phone: str = Field(min_length=6, max_length=30)
+    email: str | None = Field(default=None, max_length=200)
+    tags: list[str] = Field(default=[], max_length=15)
+    notes: str | None = Field(default=None, max_length=2000)
+
+
+@router.post("/contacts", response_model=ContactOut, status_code=201)
+def add_contact(body: ContactIn, db: DB, user: CurrentUser):
+    wa = svc.wa_digits(body.phone)
+    if not wa:
+        raise HTTPException(422, "Enter a valid mobile number with country code, e.g. +91 98400 11111")
+    if db.scalar(select(WaConversation.id).where(WaConversation.org_id == user.org_id, WaConversation.wa_id == wa)):
+        raise HTTPException(409, "This number is already in your contacts")
+    c = svc.conversation_for(db, user.org_id, wa, (body.name or "").strip() or None)
+    c.email, c.tags, c.notes = (body.email or "").strip() or None, _clean_tags(body.tags), (body.notes or "").strip() or None
+    if c.assigned_to is None and not is_manager(user):
+        c.assigned_to = user.id  # a rep can see the contacts they add
+    db.commit()
+    return _contact_out(c, None, 0)
+
+
+class ContactPatch(BaseModel):
+    name: str | None = Field(default=None, max_length=200)
+    email: str | None = Field(default=None, max_length=200)
+    tags: list[str] | None = Field(default=None, max_length=15)
+    notes: str | None = Field(default=None, max_length=2000)
+    opted_out: bool | None = None
+
+
+@router.patch("/contacts/{cid}", response_model=ContactOut)
+def edit_contact(cid: int, body: ContactPatch, db: DB, user: CurrentUser):
+    c = _conv(db, user, cid)
+    data = body.model_dump(exclude_unset=True)
+    if "opted_out" in data:
+        if not is_manager(user):
+            raise HTTPException(403, "Only a manager can block or unblock messages to a contact")
+        c.opted_out = bool(data["opted_out"])
+    if "name" in data:
+        c.name = (data["name"] or "").strip() or None
+    if "email" in data:
+        c.email = (data["email"] or "").strip() or None
+    if "tags" in data:
+        c.tags = _clean_tags(data["tags"])
+    if "notes" in data:
+        c.notes = (data["notes"] or "").strip() or None
+    db.commit()
+    senders, counts = _contact_extras(db, [c.id])
+    return _contact_out(c, senders.get(c.id), counts.get(c.id, 0))
+
+
+@router.delete("/contacts/{cid}", status_code=204)
+def delete_contact(cid: int, db: DB, user: CurrentUser):
+    c = _conv(db, user, cid)
+    if db.scalar(select(WaMessage.id).where(WaMessage.conversation_id == c.id).limit(1)):
+        raise HTTPException(409, "This contact has a chat history, so it can't be deleted. Block messages instead.")
+    db.delete(c)
+    db.commit()
+
+
+class ContactsImportIn(BaseModel):
+    contacts: list[dict] = Field(max_length=5000)  # [{name, phone, email?}]
+    tags: list[str] = Field(default=[], max_length=15)  # added to every imported contact
+
+
+class ContactsImportOut(BaseModel):
+    added: int
+    updated: int
+    invalid: int
+
+
+@router.post("/contacts/import", response_model=ContactsImportOut)
+def import_contacts_list(body: ContactsImportIn, db: DB, user: CurrentUser):
+    """Save a list of numbers as WhatsApp contacts (not leads). Existing contacts get the tags, and a name if they had none."""
+    added = updated = bad = 0
+    tags = _clean_tags(body.tags)
+    seen: set[str] = set()
+    for row in body.contacts:
+        wa = svc.wa_digits(row.get("phone"))
+        if not wa or wa in seen:
+            bad += not wa
+            continue
+        seen.add(wa)
+        exists = db.scalar(select(WaConversation).where(WaConversation.org_id == user.org_id, WaConversation.wa_id == wa))
+        c = exists or svc.conversation_for(db, user.org_id, wa, str(row.get("name") or "").strip()[:200] or None)
+        if exists and not c.name and row.get("name"):
+            c.name = str(row["name"]).strip()[:200]
+        if row.get("email") and not c.email:
+            c.email = str(row["email"]).strip()[:200]
+        if tags:
+            c.tags = _clean_tags([*(c.tags or []), *tags])
+        if not exists and c.assigned_to is None and not is_manager(user):
+            c.assigned_to = user.id
+        updated += bool(exists)
+        added += not exists
+    db.commit()
+    return ContactsImportOut(added=added, updated=updated, invalid=bad)
+
+
 # ================================================================== assistant
 class AssistantCfg(BaseModel):
     assistant_enabled: bool = False
@@ -524,10 +839,20 @@ class AssistantCfg(BaseModel):
     system_prompt: str | None = Field(default=None, max_length=8000)
     auto_create_leads: bool = True
     auto_fill_leads: bool = True
+    # Hand-off to the team
+    handoff_alerts: bool = True
+    handoff_after: int = Field(default=handoff.DEFAULT_AFTER, ge=0, le=50)
+    handoff_on_hot: bool = True
+    handoff_message: str | None = Field(default=None, max_length=500)
+    # AI Support
+    approve_mode: bool = False
+    auto_ticket: bool = True
+    minutes_per_reply: int = Field(default=2, ge=0, le=60)
+    staff_hourly_cost: int = Field(default=150, ge=0, le=100000)
 
 
 def _cfg(acc: WaAccount) -> AssistantCfg:
-    return AssistantCfg(**{k: getattr(acc, k) for k in AssistantCfg.model_fields})
+    return AssistantCfg(**{k: v for k in AssistantCfg.model_fields if (v := getattr(acc, k)) is not None})
 
 
 @router.get("/assistant", response_model=AssistantCfg)
@@ -577,7 +902,8 @@ def try_assistant(body: TryIn, db: DB, user: CurrentUser):
     org = db.get(Organization, user.org_id)
     try:
         with billing.metered(user.org_id, "wa_auto_reply", user_id=user.id, ref="playground"):
-            return svc.run_assistant(acc, org, [(t.role, t.text) for t in body.messages], None)
+            hist = [(t.role, t.text) for t in body.messages]
+            return svc.run_assistant(acc, org, hist, None, svc.knowledge_for(db, user.org_id, hist))
     except billing.NoCredits as e:
         raise HTTPException(402, e.message) from e
     except AIError as e:
@@ -794,6 +1120,179 @@ def delete_template(tpl_id: int, db: DB, user: Manager):
             raise HTTPException(502, e.message) from e
     db.delete(t)
     db.commit()
+
+
+# ================================================================== hand-off to the team
+class HandoffOut(BaseModel):
+    id: int
+    reason: str
+    reason_label: str
+    purpose: str | None
+    user_id: int | None
+    user_name: str | None
+    status: str
+    error: str | None
+    outcome: str | None
+    done_at: datetime | None
+    created_at: datetime
+
+
+def _handoff_out(h: WaHandoff) -> HandoffOut:
+    return HandoffOut(id=h.id, reason=h.reason, reason_label=handoff.REASONS.get(h.reason, h.reason), purpose=h.purpose, user_id=h.user_id,
+                      user_name=h.user.name if h.user else None, status=h.status, error=h.error, outcome=h.outcome, done_at=h.done_at,
+                      created_at=h.created_at)
+
+
+ThreadOut.model_rebuild()
+
+
+class HandoffPerson(BaseModel):
+    id: int
+    name: str
+    role: str
+    phone: str | None
+    has_whatsapp_number: bool
+
+
+class HandoffSetupOut(BaseModel):
+    template: TemplateOut | None
+    app_url: str
+    app_url_fixed: bool  # PUBLIC_APP_URL is set on the server, so the links always use it
+    business_phone: str | None
+    people: list[HandoffPerson]
+
+
+def _app_url(given: str | None) -> str:
+    return (get_settings().public_app_url or given or "").strip().rstrip("/")
+
+
+@router.get("/handoff/setup", response_model=HandoffSetupOut)
+def handoff_setup(db: DB, user: CurrentUser, app_url: str | None = None):
+    """Everything the Assistant page shows about hand-off alerts: the alert template and who can receive alerts."""
+    acc = svc.get_account(db, user.org_id)
+    t = handoff.alert_template(db, user.org_id)
+    biz = svc.wa_digits(acc.display_phone or "")
+    people = db.scalars(select(User).where(User.org_id == user.org_id, User.is_active.is_(True)).order_by(User.role, User.name)).all()
+    return HandoffSetupOut(
+        template=_tpl_out(t) if t else None, app_url=_app_url(app_url), app_url_fixed=bool(get_settings().public_app_url),
+        business_phone=acc.display_phone,
+        people=[HandoffPerson(id=u.id, name=u.name, role=u.role, phone=u.phone,
+                              has_whatsapp_number=bool(svc.wa_digits(u.phone or "")) and svc.wa_digits(u.phone or "") != biz) for u in people],
+    )
+
+
+class HandoffTemplateIn(BaseModel):
+    app_url: str = Field(default="", max_length=300)  # the CRM's address as the browser sees it (used when PUBLIC_APP_URL isn't set)
+
+
+@router.post("/handoff/template", response_model=TemplateOut, status_code=201)
+def create_handoff_template(body: HandoffTemplateIn, db: DB, user: Manager):
+    """Create (or re-create after a rejection) the lead alert template and send it to Meta for approval."""
+    base = _app_url(body.app_url)
+    if not re.fullmatch(r"https?://[^\s/?#]+(/[^\s?#]*)?", base):
+        raise HTTPException(422, "The CRM's web address is needed for the alert's buttons (set PUBLIC_APP_URL on the server).")
+    acc = svc.get_account(db, user.org_id)
+    if acc.mode == "live" and not base.startswith("https://"):
+        raise HTTPException(422, "Meta needs an https:// address for the buttons. Open the CRM on its public https address "
+                                 "or set PUBLIC_APP_URL on the server.")
+    for old in db.scalars(select(WaTemplate).where(WaTemplate.org_id == user.org_id, WaTemplate.name == handoff.TEMPLATE_NAME)).all():
+        if old.status in ("APPROVED", "PENDING", "IN_APPEAL"):
+            raise HTTPException(409, f"The lead alert template already exists ({old.status.lower()}).")
+        try:
+            MetaClient(acc).delete_template(old.name, old.meta_id)
+        except MetaError:
+            pass  # a rejected template may already be gone at Meta
+        db.delete(old)
+    db.flush()
+    t = WaTemplate(org_id=user.org_id, name=handoff.TEMPLATE_NAME, language="en", category="UTILITY", header=None,
+                   body=handoff.TEMPLATE_BODY, footer=handoff.TEMPLATE_FOOTER, buttons=handoff.template_buttons(base),
+                   examples=["Ravi Kumar", "+91 98400 11111", "2BHK in Velachery, budget 60L, wants a site visit"], status="PENDING")
+    return _submit_template(t, db, user)
+
+
+@router.post("/handoff/test", response_model=HandoffOut)
+def test_handoff_alert(db: DB, user: CurrentUser):
+    """Send a sample lead alert to yourself, using your latest chat, to see what reps receive."""
+    acc = svc.get_account(db, user.org_id)
+    conv = db.scalar(_scoped(user).order_by(WaConversation.last_message_at.desc().nulls_last(), WaConversation.id.desc()).limit(1))
+    if not conv:
+        raise HTTPException(409, "There's no chat yet. Use the simulator in the inbox to create one, then try again.")
+    h = handoff.notify(db, acc, conv, "test", None, to=user)
+    if h.status != "sent":
+        raise HTTPException(409, h.error or "The test alert wasn't sent.")
+    return _handoff_out(h)
+
+
+# ------------------------------------------------------------------ the alert's "Call & follow up" page (no login)
+class CallPageOut(BaseModel):
+    expired: bool
+    company: str
+    name: str
+    phone: str
+    tel: str
+    purpose: str | None
+    reason_label: str
+    source: str | None
+    alerted: str | None
+    conversation_id: int
+    lead_id: int | None
+    outcome: str | None
+    done_at: datetime | None
+    created_at: datetime
+
+
+def _by_token(db, token: str) -> WaHandoff:
+    h = db.scalar(select(WaHandoff).where(WaHandoff.token == token)) if 16 <= len(token) <= 48 else None
+    if not h:
+        raise HTTPException(404, "This link isn't valid.")
+    return h
+
+
+@router.get("/h/{token}", response_model=CallPageOut, tags=["whatsapp public"])
+def call_page(token: str, db: DB):
+    h = _by_token(db, token)
+    conv = db.get(WaConversation, h.conversation_id)
+    lead = db.get(Lead, h.lead_id) if h.lead_id else (db.get(Lead, conv.lead_id) if conv.lead_id else None)
+    org = db.get(Organization, h.org_id)
+    return CallPageOut(
+        expired=h.expires_at < utcnow(), company=org.name if org else "", name=conv.name or (lead.name if lead else "") or "Customer",
+        phone=handoff.nice_phone(conv.wa_id), tel="+" + conv.wa_id, purpose=h.purpose, reason_label=handoff.REASONS.get(h.reason, h.reason),
+        source=lead.source if lead else "WhatsApp", alerted=h.user.name if h.user else None, conversation_id=conv.id,
+        lead_id=lead.id if lead else None, outcome=h.outcome, done_at=h.done_at, created_at=h.created_at,
+    )
+
+
+class CallLogIn(BaseModel):
+    outcome: CallOutcome
+    note: str | None = Field(default=None, max_length=1000)
+    followup_at: datetime | None = None
+
+
+@router.post("/h/{token}/log", response_model=CallPageOut, tags=["whatsapp public"])
+def call_page_log(token: str, body: CallLogIn, db: DB):
+    """Log the call made from the alert: a call on the lead's timeline (as the person alerted) and the next follow-up."""
+    h = _by_token(db, token)
+    if h.expires_at < utcnow():
+        raise HTTPException(410, "This link has expired. Open the chat in the CRM to log the call.")
+    conv = db.get(WaConversation, h.conversation_id)
+    lead = db.get(Lead, h.lead_id) if h.lead_id else (db.get(Lead, conv.lead_id) if conv.lead_id else None)
+    if lead is None:
+        lead = svc.create_lead_from_conv(db, conv, h.user_id)
+    h.lead_id = lead.id
+    labels = {"connected": "Connected", "no_answer": "No answer", "busy": "Busy", "callback": "Call back later",
+              "wrong_number": "Wrong number", "not_interested": "Not interested"}
+    text = f"Call from the WhatsApp lead alert: {labels.get(body.outcome, body.outcome)}."
+    if body.note and body.note.strip():
+        text += "\n" + body.note.strip()
+    db.add(Activity(org_id=lead.org_id, lead_id=lead.id, user_id=h.user_id, type=ActivityType.call, outcome=body.outcome, content=text))
+    lead.last_contacted_at = utcnow()
+    if body.followup_at:
+        lead.next_followup_at = body.followup_at
+    if body.outcome == CallOutcome.connected and lead.stage == Stage.new:
+        lead.stage = Stage.contacted
+    h.outcome, h.done_at = body.outcome, utcnow()
+    db.commit()
+    return call_page(token, db)
 
 
 # ================================================================== campaigns
@@ -1262,10 +1761,12 @@ def export_csv(db: DB, user: Manager, kind: Literal["contacts", "messages"] = "c
     buf = io.StringIO()
     w = csv.writer(buf)
     if kind == "contacts":
-        w.writerow(["Name", "WhatsApp number", "Lead", "Stage", "Assigned to", "Status", "Opted out", "Last message", "Last message at"])
+        w.writerow(["Name", "WhatsApp number", "Email", "Tags", "Notes", "Lead", "Stage", "Assigned to", "Status", "Opted out", "Last message",
+                    "Last message at", "Added"])
         for c in db.scalars(select(WaConversation).where(WaConversation.org_id == user.org_id).order_by(WaConversation.last_message_at.desc())):
-            w.writerow([c.name or "", "+" + c.wa_id, c.lead.name if c.lead else "", c.lead.stage if c.lead else "", c.assignee.name if c.assignee else "",
-                        c.status, "yes" if c.opted_out else "", c.last_preview or "", c.last_message_at.isoformat() if c.last_message_at else ""])
+            w.writerow([c.name or "", "+" + c.wa_id, c.email or "", ", ".join(c.tags or []), c.notes or "", c.lead.name if c.lead else "",
+                        c.lead.stage if c.lead else "", c.assignee.name if c.assignee else "", c.status, "yes" if c.opted_out else "",
+                        c.last_preview or "", c.last_message_at.isoformat() if c.last_message_at else "", c.created_at.isoformat()])
     else:
         w.writerow(["Time (UTC)", "Customer", "WhatsApp number", "Direction", "Sent by", "Type", "Template", "Status", "Message"])
         rows = db.execute(select(WaMessage, WaConversation).join(WaConversation, WaConversation.id == WaMessage.conversation_id)

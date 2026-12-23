@@ -27,7 +27,7 @@ def today_for(org: Organization) -> date:
 
 def user_in_org(db: Session, me: User, user_id: int) -> User:
     u = db.get(User, user_id)
-    if not u or u.org_id != me.org_id:
+    if not u or u.org_id != me.org_id or u.deleted_at:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Employee not found")
     return u
 
