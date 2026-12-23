@@ -110,6 +110,7 @@ class AcctDraft(Base):
     approved_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     posted_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     tally_voucher_no: Mapped[str | None] = mapped_column(String(60))
+    confirm_status: Mapped[str | None] = mapped_column(String(200))  # WhatsApp confirmation to the dealer: sent | no_chat | failed: why
     error: Mapped[str | None] = mapped_column(Text)
     created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)

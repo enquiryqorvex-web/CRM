@@ -11,8 +11,12 @@ export interface AcctSettings {
   cgst_ledger: string;
   sgst_ledger: string;
   igst_ledger: string;
+  godown: string;
   rates_include_gst: boolean;
   confirm_to_dealer: boolean;
+  wa_orders: boolean;
+  wa_ack: boolean;
+  confirm_template: string;
 }
 export interface AcctMeta { can_use: boolean; ai_ready: boolean; items?: number; parties?: number; settings?: AcctSettings }
 export interface AcctItem {
@@ -29,11 +33,12 @@ export interface DraftLine {
   learned: boolean; options: LineOption[]; rate: number | null; rate_set: boolean; gst_rate: number | null; amount: number; tax: number; issue: string | null;
 }
 export interface Flag { code: "party" | "credit" | "stock" | "duplicate" | "empty"; text: string }
-export type DraftStatus = "needs_review" | "ready" | "approved" | "posted" | "rejected" | "failed";
+export type DraftStatus = "needs_review" | "ready" | "approved" | "posting" | "posted" | "rejected" | "failed";
 export interface Draft {
   id: number; code: string; status: DraftStatus; source: string; sender: string | null; created_at: string; party: AcctParty | null; party_text: string | null;
   party_confidence: number | null; subtotal: number; tax: number; total: number; confidence: number; flags: Flag[]; line_count: number; needs: number;
   gst_mode: "igst" | "cgst_sgst"; approved_at: string | null; tally_voucher_no: string | null; engine: string | null;
+  tally_error: string | null; confirm_status: string | null;
 }
 export interface DraftFull extends Draft {
   raw_text: string; lines: DraftLine[]; narration: string | null; voucher_date: string | null; cgst: number; sgst: number; igst: number;
@@ -41,9 +46,17 @@ export interface DraftFull extends Draft {
   history: { action: string; user: string | null; detail: Record<string, unknown> | null; at: string }[];
 }
 export interface AcctSummary {
-  ready: number; needs_review: number; approved_today: number; approved_today_value: number; waiting_for_tally: number; green_rate: number | null;
+  ready: number; needs_review: number; approved_today: number; approved_today_value: number; waiting_for_tally: number; tally_failed: number; in_tally_today: number; green_rate: number | null;
   orders_30d: number; learned: number;
 }
+export interface TallyStatus {
+  connected: boolean; waiting: number; posting: number; failed: number;
+  key_hint?: string; created_at?: string; last_seen_at?: string | null; online?: boolean; bridge_version?: string | null;
+  tally_ok?: boolean; tally_error?: string | null; last_sync_at?: string | null; sync_requested?: boolean;
+  last_sync?: { items?: SyncCounts | null; parties?: SyncCounts | null; pending?: string; error?: string | null } | null;
+  recent?: { kind: string; status: string; error: string | null; at: string }[];
+}
+export interface SyncCounts { added: number; updated: number; removed: number }
 export interface MemoryRow { id: number; phrase: string; item: string; party: string | null; uses: number; updated_at: string }
 
 const K = ["accounts"];
@@ -60,6 +73,8 @@ export const useAcctItems = (q = "", on = true) =>
   useQuery({ queryKey: [...K, "items", q], queryFn: () => get<AcctItem[]>("/api/accounts/items", { q: q || undefined, limit: 5000 }), enabled: on });
 export const useAcctParties = (q = "", on = true) =>
   useQuery({ queryKey: [...K, "parties", q], queryFn: () => get<AcctParty[]>("/api/accounts/parties", { q: q || undefined, limit: 5000 }), enabled: on });
+export const useTallyStatus = (fast = false) =>
+  useQuery({ queryKey: [...K, "tally"], queryFn: () => get<TallyStatus>("/api/accounts/tally/status"), refetchInterval: fast ? 5_000 : 30_000 });
 export const useAcctMemory = (on = true) => useQuery({ queryKey: [...K, "memory"], queryFn: () => get<MemoryRow[]>("/api/accounts/memory"), enabled: on });
 
 export function useAcctAction() {
@@ -81,5 +96,17 @@ export async function downloadAcctTemplate(kind: "items" | "parties") {
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
+export async function downloadTallyBridge() {
+  const r = await api.get("/api/accounts/tally/bridge-file", { responseType: "blob" });
+  const url = URL.createObjectURL(r.data as Blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "Qorvex Tally Bridge.cmd";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
 export const SOURCE_LABEL: Record<string, string> = { manual: "Pasted", whatsapp: "WhatsApp", email: "Email" };
-export const ACTION_LABEL: Record<string, string> = { created: "AI prepared the entry", edited: "Corrected", approved: "Approved", rejected: "Rejected", posted: "Posted to Tally", failed: "Tally posting failed" };
+export const ACTION_LABEL: Record<string, string> = { created: "AI prepared the entry", edited: "Corrected", approved: "Approved", rejected: "Rejected", posted: "Saved in Tally", failed: "Tally posting failed",
+  tally_failed: "Tally turned it down", tally_retry: "Sent to Tally again", added_message: "Dealer added more on WhatsApp",
+  confirm_sent: "Confirmation sent on WhatsApp", confirm_failed: "Confirmation not sent" };

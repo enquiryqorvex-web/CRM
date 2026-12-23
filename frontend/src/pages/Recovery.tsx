@@ -1,7 +1,7 @@
 /* Undo & Recovery Center: bring back deleted leads, see who changed what, undo a change or a whole bulk action. */
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router";
-import { ArchiveRestore, ChevronDown, History, Info, RotateCcw, Search, Trash2, Undo2, X } from "lucide-react";
+import { ArchiveRestore, ChevronDown, History, Info, Lock, RotateCcw, Search, Trash2, Undo2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Avatar, EmptyState, PageHeader, PageLoader, StagePill, StatTile } from "@/components/ui";
 import { Seg, Tabs } from "@/components/hrui";
@@ -302,6 +302,17 @@ function HistoryTab({ leadId, clearLead }: { leadId?: number; clearLead: () => v
 }
 
 export default function RecoveryPage() {
+  const { isManager } = useAuth();
+  if (!isManager)
+    return (
+      <div className="card animate-fade-in">
+        <EmptyState icon={<Lock className="size-6" />} title="Recovery Center is for managers" hint="Ask your admin or manager to bring back a deleted lead or undo a change." />
+      </div>
+    );
+  return <RecoveryCenter />;
+}
+
+function RecoveryCenter() {
   const [params, setParams] = useSearchParams();
   const tab = (params.get("tab") as Tab) || "bin";
   const leadId = params.get("lead") ? Number(params.get("lead")) : undefined;
