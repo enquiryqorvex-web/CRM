@@ -80,7 +80,7 @@ def seed(reset: bool = False) -> None:
 
     random.seed(42)
     now = utcnow()
-    org = Organization(name="Sunrise Realty", industry="Real Estate", timezone="Asia/Kolkata")
+    org = Organization(name="Qorvex Solution", industry="Real Estate", timezone="Asia/Kolkata")
     db.add(org)
     db.flush()
 
@@ -245,7 +245,7 @@ def seed_hr(db, org, admin, manager, reps, now) -> None:
     rnd = random.Random(7)
     ist = ZoneInfo("Asia/Kolkata")
     today = now.astimezone(ist).date()
-    office = {"lat": 12.9010, "lng": 80.2279, "radius_m": 300, "label": "Sunrise Realty, OMR"}
+    office = {"lat": 12.9010, "lng": 80.2279, "radius_m": 300, "label": "Qorvex Solution, OMR"}
     org.hr_settings = {
         "work_start": "09:30", "work_end": "18:30", "grace_min": 15, "half_day_hours": 4.5, "weekly_off": [6],
         "holidays": [{"date": f"{today.year}-01-15", "name": "Pongal"}, {"date": f"{today.year}-08-15", "name": "Independence Day"},
@@ -342,7 +342,7 @@ def seed_super_admin() -> None:
     with SessionLocal() as db:
         if db.query(User).filter(User.email == SUPER_EMAIL).first():
             return
-        org = db.query(Organization).filter(Organization.name == "Sunrise Realty").first()
+        org = db.query(Organization).filter(Organization.name == "Qorvex Solution").first()
         if not org:
             return
         db.add(User(org_id=org.id, name="Super Admin", email=SUPER_EMAIL, role=Role.admin, password_hash=hash_password(SUPER_PASSWORD)))

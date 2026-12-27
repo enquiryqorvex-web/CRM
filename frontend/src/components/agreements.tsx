@@ -6,6 +6,7 @@ import { AlertTriangle, Ban, CheckCircle2, Copy, Download, Eye, FileSignature, L
 import { toast } from "sonner";
 import { LeadPicker, type LeadLite } from "@/components/invoices";
 import { Modal, Spinner } from "@/components/ui";
+import { GLASS_INPUT, GLASS_SUB, GlassModal, QuickPills, STUDIO_INPUT, StepRail } from "@/components/MoneyGlass";
 import { api, errorMessage, type Lead } from "@/lib/api";
 import { useEmailStatus } from "@/lib/email";
 import { cn, dateTime, relTime } from "@/lib/format";
@@ -93,7 +94,7 @@ export function AgreementEditor({
     agreement ? { gst_mode: agreement.gst_mode, gst_rate: agreement.gst_rate, advance_type: agreement.advance_type, advance_value: agreement.advance_value } : null,
   );
   const [body, setBody] = useState<string | null>(agreement?.body ?? null);
-  const [tab, setTab] = useState<"details" | "terms">("details");
+  const [step, setStep] = useState<"client" | "services" | "terms">("client");
 
   useEffect(() => {
     if (!s || editing) return;
@@ -165,120 +166,84 @@ export function AgreementEditor({
     }
   };
 
-  return createPortal(
-    <Modal open onClose={onClose} title={editing ? `Edit ${agreement!.number}` : "New agreement"} width="max-w-4xl">
+  const clientDone = !!(f.client_name.trim() && (!requireLead || pickedLead) && !emailErr && !phoneErr && !gstinCheck.error && !dateErr);
+  const clientErr = !!(emailErr || phoneErr || gstinCheck.error || dateErr);
+  const servicesDone = services.some((x) => x.description.trim()) && !svcAmountErrs.some(Boolean) && !advErr;
+  const servicesErr = !!(svcAmountErrs.some(Boolean) || advErr);
+
+  return (
+    <GlassModal
+      open
+      onClose={onClose}
+      title={editing ? `Edit ${agreement!.number}` : "New agreement"}
+      subtitle="Guided contract builder with live pricing & e-sign preview"
+      badge={<span className="rounded-full bg-brand-100 px-2.5 py-0.5 text-[11px] font-bold text-brand-800">E-Sign SLA</span>}
+      width="max-w-6xl"
+    >
       {!s || !money || body === null ? (
         <div className="grid place-items-center py-16"><Spinner /></div>
       ) : (
-        <form onSubmit={submit} className="space-y-5">
+        <form onSubmit={submit} className="space-y-4">
           {editing && agreement!.status === "sent" && (
-            <p className="flex items-center gap-2 rounded-xl bg-amber-50 px-4 py-2.5 text-xs text-amber-800">
+            <p className="flex items-center gap-2 rounded-2xl border border-amber-200/80 bg-amber-50/80 px-4 py-2.5 text-xs text-amber-800 backdrop-blur-sm">
               <AlertTriangle className="size-4 shrink-0" /> This was already sent. Saving changes switches the old link off so the client can't sign the old version.
             </p>
           )}
-          <div className="flex gap-1 border-b border-stone-100">
-            {(["details", "terms"] as const).map((t) => (
-              <button key={t} type="button" onClick={() => setTab(t)} className={cn("-mb-px border-b-2 px-3 py-2 text-sm font-semibold", tab === t ? "border-brand-600 text-stone-900" : "border-transparent text-stone-500")}>
-                {t === "details" ? "Client & fees" : "Terms"}
-              </button>
-            ))}
-          </div>
 
-          {tab === "details" ? (
-            <>
-              <div className="grid gap-3 md:grid-cols-3">
-                <label className="text-xs md:col-span-2">
-                  <span className="label">Title</span>
-                  <input className="input py-2" maxLength={200} value={f.title} onChange={(e) => set("title", e.target.value)} />
-                </label>
-                <label className="text-xs">
-                  <span className="label">Lead{requireLead && " *"}</span>
-                  {lead && !editing ? <p className="input py-2 text-sm">{lead.name}</p> : <LeadPicker value={pickedLead} onPick={pick} />}
-                </label>
-                <label className="text-xs">
-                  <span className="label">Client / company *</span>
-                  <input className="input py-2" required maxLength={200} value={f.client_name} onChange={(e) => set("client_name", e.target.value)} />
-                </label>
-                <label className="text-xs">
-                  <span className="label">Client email (gets the link)</span>
-                  <input type="email" className={cn("input py-2", invalidInputCls(!!emailErr))} maxLength={255} value={f.client_email} onChange={(e) => set("client_email", e.target.value)} />
-                  {emailErr && <span className="mt-1 block text-[11px] text-rose-600">{emailErr}</span>}
-                </label>
-                <label className="text-xs">
-                  <span className="label">Phone</span>
-                  <input className={cn("input py-2", invalidInputCls(!!phoneErr))} maxLength={30} value={f.client_phone} onChange={(e) => set("client_phone", e.target.value)} />
-                  {phoneErr && <span className="mt-1 block text-[11px] text-rose-600">{phoneErr}</span>}
-                </label>
-                <label className="text-xs md:col-span-2">
-                  <span className="label">Address</span>
-                  <input className="input py-2" maxLength={500} value={f.client_address} onChange={(e) => set("client_address", e.target.value)} />
-                </label>
-                <label className="text-xs">
-                  <span className="label">GSTIN</span>
-                  <input className={cn("input py-2 uppercase", invalidInputCls(!!gstinCheck.error))} maxLength={15} placeholder="Optional" value={f.client_gstin} onChange={(e) => set("client_gstin", e.target.value)} />
-                  {gstinCheck.error && <span className="mt-1 block text-[11px] text-rose-600">{gstinCheck.error}</span>}
-                  {!gstinCheck.error && gstinCheck.warning && <span className="mt-1 block text-[11px] text-amber-700">{gstinCheck.warning}</span>}
-                </label>
-              </div>
+          <StepRail
+            current={step}
+            onSelect={setStep}
+            steps={[
+              { key: "client", label: "Client & Schedule", hint: f.client_name.trim() || "Who is signing?", done: clientDone, error: clientErr },
+              { key: "services", label: "Services & Pricing", hint: m ? `${rupees(m.total)} total` : "Deliverables", done: servicesDone, error: servicesErr },
+              { key: "terms", label: "Terms & Tags", hint: unknownTags.length ? `${unknownTags.length} unknown tag(s)` : "Contract clauses", done: body.trim().length > 0 && unknownTags.length === 0, error: unknownTags.length > 0 },
+            ]}
+          />
 
-              <div className="rounded-2xl border border-stone-200">
-                <div className="flex items-center justify-between border-b border-stone-100 px-4 py-2 text-[11px] font-bold uppercase tracking-wide text-stone-500">
-                  <span>Services / deliverables</span><span>Amount (₹)</span>
-                </div>
-                <div className="space-y-2 p-3">
-                  {services.map((x, i) => (
-                    <div key={i} className="flex gap-2">
-                      <input className="input flex-1 py-1.5" placeholder="e.g. Website design & development" maxLength={500} value={x.description}
-                        onChange={(e) => setServices((a) => a.map((y, j) => (j === i ? { ...y, description: e.target.value } : y)))} />
-                      <input type="number" min={0} step="0.01" className={cn("input w-36 py-1.5 text-right", invalidInputCls(!!svcAmountErrs[i]))} value={x.amount}
-                        onChange={(e) => setServices((a) => a.map((y, j) => (j === i ? { ...y, amount: e.target.value as unknown as number } : y)))} />
-                      <button type="button" disabled={services.length === 1} className="rounded p-1 text-stone-400 hover:text-rose-600 disabled:opacity-30" aria-label="Remove service"
-                        onClick={() => setServices((a) => a.filter((_, j) => j !== i))}><Trash2 className="size-4" /></button>
-                    </div>
-                  ))}
-                  <button type="button" className="text-xs font-semibold text-brand-700 hover:underline" disabled={services.length >= 50} onClick={() => setServices((a) => [...a, { description: "", amount: 0 }])}>
-                    <Plus className="mr-1 inline size-3.5" />Add service
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid gap-5 md:grid-cols-[1fr_300px]">
-                <div className="grid grid-cols-2 gap-3">
-                  <label className="text-xs">
-                    <span className="label">GST</span>
-                    <select className="input py-2" value={money.gst_mode} onChange={(e) => setMoney({ ...money, gst_mode: e.target.value as AgreementInput["gst_mode"] })}>
-                      <option value="exclusive">+ GST on top</option>
-                      <option value="inclusive">GST included in amounts</option>
-                      <option value="none">No GST</option>
-                    </select>
+          <div className="grid gap-5 lg:grid-cols-[1fr_320px]">
+            <div className={cn(GLASS_SUB, "space-y-4 p-4 sm:p-5")}>
+              {step === "client" && (
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <label className="text-xs sm:col-span-2">
+                    <span className="label">Title</span>
+                    <input className={STUDIO_INPUT} maxLength={200} value={f.title} onChange={(e) => set("title", e.target.value)} />
                   </label>
                   <label className="text-xs">
-                    <span className="label">GST rate</span>
-                    <select className="input py-2" disabled={money.gst_mode === "none"} value={money.gst_rate} onChange={(e) => setMoney({ ...money, gst_rate: Number(e.target.value) })}>
-                      {[...new Set([...GST_RATES, money.gst_rate])].sort((a, b) => a - b).map((r) => <option key={r} value={r}>{r}%</option>)}
-                    </select>
+                    <span className="label">Lead{requireLead && " *"}</span>
+                    {lead && !editing ? <p className={STUDIO_INPUT}>{lead.name}</p> : <LeadPicker value={pickedLead} onPick={pick} />}
                   </label>
                   <label className="text-xs">
-                    <span className="label">Advance on signing</span>
-                    <select className="input py-2" value={money.advance_type} onChange={(e) => setMoney({ ...money, advance_type: e.target.value as AgreementInput["advance_type"] })}>
-                      <option value="percent">% of total</option>
-                      <option value="fixed">Fixed ₹ amount</option>
-                    </select>
+                    <span className="label">Client / company *</span>
+                    <input className={STUDIO_INPUT} required maxLength={200} value={f.client_name} onChange={(e) => set("client_name", e.target.value)} />
                   </label>
                   <label className="text-xs">
-                    <span className="label">{money.advance_type === "percent" ? "Advance %" : "Advance ₹"}</span>
-                    <input type="number" min={0} max={money.advance_type === "percent" ? 100 : undefined} step="any" className={cn("input py-2", invalidInputCls(!!advErr))} value={money.advance_value}
-                      onChange={(e) => setMoney({ ...money, advance_value: e.target.value as unknown as number })} />
-                    {advErr && <span className="mt-1 block text-[11px] text-rose-600">{advErr}</span>}
+                    <span className="label">Client email (gets the link)</span>
+                    <input type="email" className={cn(STUDIO_INPUT, invalidInputCls(!!emailErr))} maxLength={255} value={f.client_email} onChange={(e) => set("client_email", e.target.value)} />
+                    {emailErr && <span className="mt-1 block text-[11px] text-rose-600">{emailErr}</span>}
+                  </label>
+                  <label className="text-xs">
+                    <span className="label">Phone</span>
+                    <input className={cn(STUDIO_INPUT, invalidInputCls(!!phoneErr))} maxLength={30} value={f.client_phone} onChange={(e) => set("client_phone", e.target.value)} />
+                    {phoneErr && <span className="mt-1 block text-[11px] text-rose-600">{phoneErr}</span>}
+                  </label>
+                  <label className="text-xs sm:col-span-2">
+                    <span className="label">Address</span>
+                    <input className={STUDIO_INPUT} maxLength={500} value={f.client_address} onChange={(e) => set("client_address", e.target.value)} />
+                  </label>
+                  <label className="text-xs">
+                    <span className="label">GSTIN</span>
+                    <input className={cn(STUDIO_INPUT, "uppercase", invalidInputCls(!!gstinCheck.error))} maxLength={15} placeholder="Optional" value={f.client_gstin} onChange={(e) => set("client_gstin", e.target.value)} />
+                    {gstinCheck.error && <span className="mt-1 block text-[11px] text-rose-600">{gstinCheck.error}</span>}
+                    {!gstinCheck.error && gstinCheck.warning && <span className="mt-1 block text-[11px] text-amber-700">{gstinCheck.warning}</span>}
                   </label>
                   <label className="text-xs">
                     <span className="label">Starts</span>
-                    <input type="date" className="input py-2" value={f.effective_date} onChange={(e) => set("effective_date", e.target.value)} />
+                    <input type="date" className={cn("input py-2", GLASS_INPUT)} value={f.effective_date} onChange={(e) => set("effective_date", e.target.value)} />
                     {!f.effective_date && <span className="mt-1 block text-[11px] text-stone-400">Today, if left empty</span>}
                   </label>
-                  <label className="text-xs">
+                  <label className="text-xs sm:col-span-2">
                     <span className="label">Ends</span>
-                    <input type="date" className={cn("input py-2", invalidInputCls(!!dateErr))} value={f.expiry_date} min={f.effective_date || undefined} onChange={(e) => set("expiry_date", e.target.value)} />
+                    <input type="date" className={cn("input py-2", GLASS_INPUT, invalidInputCls(!!dateErr))} value={f.expiry_date} min={f.effective_date || undefined} onChange={(e) => set("expiry_date", e.target.value)} />
                     {dateErr ? (
                       <span className="mt-1 block text-[11px] text-rose-600">{dateErr}</span>
                     ) : (
@@ -286,48 +251,156 @@ export function AgreementEditor({
                     )}
                   </label>
                 </div>
-                {m && (
-                  <dl className="space-y-1.5 rounded-2xl bg-stone-50 p-4 text-sm">
-                    {money.gst_mode !== "none" && <Line label="Value before GST">{rupees(m.subtotal)}</Line>}
-                    {money.gst_mode !== "none" && <Line label={`GST @ ${money.gst_rate}%`}>{rupees(m.tax)}</Line>}
-                    <div className="border-t border-stone-200 pt-1.5"><Line label={<b>Total contract value</b>}><b>{rupees(m.total)}</b></Line></div>
-                    <Line label="Advance on signing">{rupees(m.advance)}</Line>
-                    <Line label="Balance">{rupees(m.balance)}</Line>
-                  </dl>
+              )}
+
+              {step === "services" && (
+                <div className="space-y-4">
+                  <div className="rounded-2xl border border-white/80 bg-white/75 p-3">
+                    <div className="mb-2 flex items-center justify-between text-[11px] font-bold uppercase tracking-wide text-stone-500">
+                      <span>Services / deliverables</span><span>Amount (₹)</span>
+                    </div>
+                    <div className="space-y-2">
+                      {services.map((x, i) => (
+                        <div key={i} className="flex gap-2">
+                          <input className={cn("input flex-1 py-1.5", GLASS_INPUT)} placeholder="e.g. Website design & development" maxLength={500} value={x.description}
+                            onChange={(e) => setServices((a) => a.map((y, j) => (j === i ? { ...y, description: e.target.value } : y)))} />
+                          <input type="number" min={0} step="0.01" className={cn("input w-36 py-1.5 text-right", GLASS_INPUT, invalidInputCls(!!svcAmountErrs[i]))} value={x.amount}
+                            onChange={(e) => setServices((a) => a.map((y, j) => (j === i ? { ...y, amount: e.target.value as unknown as number } : y)))} />
+                          <button type="button" disabled={services.length === 1} className="rounded-lg p-1.5 text-stone-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-30" aria-label="Remove service"
+                            onClick={() => setServices((a) => a.filter((_, j) => j !== i))}><Trash2 className="size-4" /></button>
+                        </div>
+                      ))}
+                      <button type="button" className="text-xs font-semibold text-brand-700 hover:underline" disabled={services.length >= 50} onClick={() => setServices((a) => [...a, { description: "", amount: 0 }])}>
+                        <Plus className="mr-1 inline size-3.5" />Add service
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <label className="text-xs">
+                      <span className="label">GST</span>
+                      <select className={cn("input py-2", GLASS_INPUT)} value={money.gst_mode} onChange={(e) => setMoney({ ...money, gst_mode: e.target.value as AgreementInput["gst_mode"] })}>
+                        <option value="exclusive">+ GST on top</option>
+                        <option value="inclusive">GST included in amounts</option>
+                        <option value="none">No GST</option>
+                      </select>
+                    </label>
+                    <label className="text-xs">
+                      <span className="label">GST rate</span>
+                      <select className={cn("input py-2", GLASS_INPUT)} disabled={money.gst_mode === "none"} value={money.gst_rate} onChange={(e) => setMoney({ ...money, gst_rate: Number(e.target.value) })}>
+                        {[...new Set([...GST_RATES, money.gst_rate])].sort((a, b) => a - b).map((r) => <option key={r} value={r}>{r}%</option>)}
+                      </select>
+                    </label>
+                    <label className="text-xs">
+                      <span className="label">Advance on signing</span>
+                      <select className={cn("input py-2", GLASS_INPUT)} value={money.advance_type} onChange={(e) => setMoney({ ...money, advance_type: e.target.value as AgreementInput["advance_type"] })}>
+                        <option value="percent">% of total</option>
+                        <option value="fixed">Fixed ₹ amount</option>
+                      </select>
+                    </label>
+                    <label className="text-xs">
+                      <span className="label">{money.advance_type === "percent" ? "Advance %" : "Advance ₹"}</span>
+                      <input type="number" min={0} max={money.advance_type === "percent" ? 100 : undefined} step="any" className={cn("input py-2", GLASS_INPUT, invalidInputCls(!!advErr))} value={money.advance_value}
+                        onChange={(e) => setMoney({ ...money, advance_value: e.target.value as unknown as number })} />
+                      {advErr && <span className="mt-1 block text-[11px] text-rose-600">{advErr}</span>}
+                    </label>
+                    {money.advance_type === "percent" && (
+                      <div className="col-span-2 flex items-center gap-2">
+                        <span className="text-[11px] font-semibold text-stone-400">Quick advance:</span>
+                        <QuickPills
+                          value={Number(money.advance_value)}
+                          onPick={(v) => setMoney({ ...money, advance_value: v })}
+                          options={[
+                            { value: 0, label: "No advance" },
+                            { value: 25, label: "25%" },
+                            { value: 50, label: "50%" },
+                            { value: 100, label: "100%" },
+                          ]}
+                        />
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {step === "terms" && (
+                <div className="space-y-2.5">
+                  <p className="text-xs text-stone-500">
+                    Start a line with <code className="rounded bg-white/80 px-1"># </code> for a heading, <code className="rounded bg-white/80 px-1">- </code> for a bullet. Click a tag to insert it.
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {s.tags.map((t) => (
+                      <button key={t.tag} type="button" className="rounded-full border border-white/80 bg-white/75 px-2.5 py-0.5 text-[11px] font-medium text-stone-600 transition hover:border-brand-300 hover:text-brand-700"
+                        onClick={() => setBody((b) => `${b ?? ""}{{${t.tag}}}`)} title={`{{${t.tag}}}`}>{t.label}</button>
+                    ))}
+                  </div>
+                  <textarea className={cn("input min-h-[300px] font-mono text-[13px] leading-relaxed", GLASS_INPUT)} maxLength={30000} value={body} onChange={(e) => setBody(e.target.value)} />
+                  {unknownTags.length > 0 && (
+                    <p className="text-[11px] text-amber-700">
+                      Unknown tag{unknownTags.length > 1 ? "s" : ""}: {unknownTags.map((t) => `{{${t}}}`).join(", ")} — click a tag above to insert valid ones.
+                    </p>
+                  )}
+                  <button type="button" className="text-xs font-semibold text-stone-500 hover:text-brand-700" onClick={() => confirm("Replace the text with your company's default terms?") && setBody(s.default_body)}>
+                    Reset to company default
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Live Paper Contract Preview */}
+            <aside className="flex flex-col justify-between overflow-hidden rounded-3xl border border-white/80 bg-[radial-gradient(#cbd5e1_1px,transparent_1px)] [background-size:14px_14px] bg-stone-50/70 p-3 shadow-[0_20px_50px_-20px_rgb(3_45_35/0.25)] backdrop-blur-xl">
+              <div className="overflow-hidden rounded-2xl border border-stone-200/80 bg-white shadow-sm">
+                <div className="bg-qorvex px-4 py-3.5 text-white">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-brand-200">{f.title.trim() || "Service Agreement"}</p>
+                  <p className="mt-1 truncate text-sm font-bold">{f.client_name.trim() || "Client name"}</p>
+                  <p className="truncate text-[10px] text-stone-300">{f.client_email.trim() || "No email set"}</p>
+                </div>
+                <div className="space-y-3 p-4 text-xs">
+                  <div className="space-y-1">
+                    <p className="text-[10px] font-bold uppercase tracking-wide text-stone-400">Deliverables ({services.filter((x) => x.description.trim()).length})</p>
+                    {services.filter((x) => x.description.trim()).slice(0, 3).map((x, idx) => (
+                      <div key={idx} className="flex justify-between gap-2 text-[11px] text-stone-700">
+                        <span className="truncate">{x.description}</span>
+                        <span className="shrink-0 tabular-nums font-medium">{rupees(Number(x.amount) || 0)}</span>
+                      </div>
+                    ))}
+                    {services.filter((x) => x.description.trim()).length === 0 && (
+                      <p className="text-[11px] italic text-stone-400">Add deliverables in Step 2…</p>
+                    )}
+                  </div>
+                  {m && (
+                    <dl className="space-y-1 border-t border-stone-100 pt-2 text-xs">
+                      {money.gst_mode !== "none" && <Line label="Before GST">{rupees(m.subtotal)}</Line>}
+                      {money.gst_mode !== "none" && <Line label={`GST @ ${money.gst_rate}%`}>{rupees(m.tax)}</Line>}
+                      <div className="border-t border-stone-200/70 pt-1"><Line label={<b>Total value</b>}><b>{rupees(m.total)}</b></Line></div>
+                      <div className="rounded-xl bg-brand-50 px-3 py-2 text-brand-900">
+                        <Line label={<b>Advance on signing</b>}><b>{rupees(m.advance)}</b></Line>
+                      </div>
+                      <Line label="Balance">{rupees(m.balance)}</Line>
+                    </dl>
+                  )}
+                  <div className="rounded-xl bg-stone-50/80 p-2.5 text-[10px] text-stone-500">
+                    <p>Starts: <b className="text-stone-700">{f.effective_date || "Today"}</b> · Ends: <b className="text-stone-700">{f.expiry_date || (s.validity_months ? `${s.validity_months} mo` : "Open")}</b></p>
+                  </div>
+                </div>
+              </div>
+              <div className="mt-3 flex items-center justify-between gap-2 px-1">
+                {step !== "client" ? (
+                  <button type="button" className="btn-outline py-1.5 text-xs" onClick={() => setStep(step === "terms" ? "services" : "client")}>Back</button>
+                ) : (
+                  <button type="button" className="btn-outline py-1.5 text-xs" onClick={onClose}>Cancel</button>
+                )}
+                {step !== "terms" ? (
+                  <button type="button" className="btn-primary py-1.5 text-xs" onClick={() => setStep(step === "client" ? "services" : "terms")}>Next step →</button>
+                ) : (
+                  <button className="btn-primary py-1.5 text-xs" disabled={save.isPending || hasBlockingError}>{save.isPending ? "Saving…" : editing ? "Save changes" : "Create agreement"}</button>
                 )}
               </div>
-            </>
-          ) : (
-            <div className="space-y-2">
-              <p className="text-xs text-stone-500">
-                Start a line with <code className="rounded bg-stone-100 px-1"># </code> for a heading, <code className="rounded bg-stone-100 px-1">- </code> for a bullet. A blank line starts a new paragraph. Click a tag to add it.
-              </p>
-              <div className="flex flex-wrap gap-1.5">
-                {s.tags.map((t) => (
-                  <button key={t.tag} type="button" className="rounded-full border border-stone-200 px-2 py-0.5 text-[11px] text-stone-600 hover:border-brand-300 hover:text-brand-700"
-                    onClick={() => setBody((b) => `${b ?? ""}{{${t.tag}}}`)} title={`{{${t.tag}}}`}>{t.label}</button>
-                ))}
-              </div>
-              <textarea className="input min-h-[360px] font-mono text-[13px] leading-relaxed" maxLength={30000} value={body} onChange={(e) => setBody(e.target.value)} />
-              {unknownTags.length > 0 && (
-                <p className="text-[11px] text-amber-700">
-                  Unknown tag{unknownTags.length > 1 ? "s" : ""}: {unknownTags.map((t) => `{{${t}}}`).join(", ")} — click a tag above to insert valid ones.
-                </p>
-              )}
-              <button type="button" className="text-xs font-semibold text-stone-500 hover:text-brand-700" onClick={() => confirm("Replace the text with your company's default terms?") && setBody(s.default_body)}>
-                Reset to company default
-              </button>
-            </div>
-          )}
-
-          <div className="flex justify-end gap-2 border-t border-stone-100 pt-4">
-            <button type="button" className="btn-outline" onClick={onClose}>Cancel</button>
-            <button className="btn-primary" disabled={save.isPending || hasBlockingError}>{save.isPending ? "Saving…" : editing ? "Save changes" : "Create agreement"}</button>
+            </aside>
           </div>
         </form>
       )}
-    </Modal>,
-    document.body,
+    </GlassModal>
   );
 }
 

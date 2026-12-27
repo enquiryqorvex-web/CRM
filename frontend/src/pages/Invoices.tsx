@@ -1,10 +1,12 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router";
-import { FileText, Plus, Receipt, Search } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Clock3, FileText, Plus, Receipt, Search } from "lucide-react";
 import { toast } from "sonner";
 import { Seg, Tabs } from "@/components/hrui";
 import { InvoiceEditor, InvoicePanel, InvoiceRow } from "@/components/invoices";
-import { EmptyState, PageHeader, Spinner, StatTile } from "@/components/ui";
+import { Money3DStats } from "@/components/Money3DStats";
+import { GLASS_CARD, GLASS_INPUT } from "@/components/MoneyGlass";
+import { EmptyState, PageHeader, Spinner } from "@/components/ui";
 import { api, errorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/format";
@@ -84,22 +86,21 @@ function InvoiceList({ params, setParams }: { params: URLSearchParams; setParams
     setParams(next, { replace: true });
   };
   const s = summary.data;
-  const tiles: [string, string, string, () => void][] = [
-    ["Invoiced", s ? rupees(s.invoiced) : "–", "text-stone-900", () => setStatus("all")],
-    ["Received", s ? rupees(s.received) : "–", "text-emerald-700", () => setStatus("paid")],
-    ["Outstanding", s ? rupees(s.outstanding) : "–", "text-amber-700", () => setStatus("open")],
-    [`Overdue${s?.overdue_count ? ` · ${s.overdue_count}` : ""}`, s ? rupees(s.overdue) : "–", "text-rose-600", () => setStatus("overdue")],
-  ];
 
   return (
     <>
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {tiles.map(([label, value, tone, onClick]) => (
-          <StatTile key={label} label={label} value={value} tone={tone} onClick={onClick} />
-        ))}
-      </div>
-      <div className="card">
-        <div className="flex flex-wrap items-center gap-3 border-b border-stone-100 px-5 py-3">
+      <Money3DStats
+        title="Revenue & collections"
+        subtitle="Click any 3D pillar to filter the list below"
+        bars={[
+          { key: "all", label: "Invoiced", value: s?.invoiced ?? 0, displayValue: s ? rupees(s.invoiced) : "–", color: "#16171a", icon: Receipt, active: status === "all", onClick: () => setStatus("all") },
+          { key: "paid", label: "Received", value: s?.received ?? 0, displayValue: s ? rupees(s.received) : "–", color: "#00b484", icon: CheckCircle2, active: status === "paid", onClick: () => setStatus("paid") },
+          { key: "open", label: "Outstanding", value: s?.outstanding ?? 0, displayValue: s ? rupees(s.outstanding) : "–", color: "#d97706", icon: Clock3, active: status === "open", onClick: () => setStatus("open") },
+          { key: "overdue", label: `Overdue${s?.overdue_count ? ` · ${s.overdue_count}` : ""}`, value: s?.overdue ?? 0, displayValue: s ? rupees(s.overdue) : "–", color: "#e11d48", icon: AlertTriangle, active: status === "overdue", onClick: () => setStatus("overdue") },
+        ]}
+      />
+      <div className={GLASS_CARD}>
+        <div className="flex flex-wrap items-center gap-3 border-b border-stone-200/60 px-5 py-3">
           <Seg value={status} onChange={setStatus} options={FILTERS} />
           <Seg value={kind} onChange={setKind} options={[["all", "All types"], ["tax", "Tax"], ["proforma", "Proforma"]]} />
           {leadId && (
@@ -107,13 +108,13 @@ function InvoiceList({ params, setParams }: { params: URLSearchParams; setParams
           )}
           <div className="relative ml-auto w-full sm:w-64">
             <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-stone-400" />
-            <input className="input py-2 pl-9" placeholder="Number or client" value={q} onChange={(e) => setQ(e.target.value)} />
+            <input className={cn("input py-2 pl-9", GLASS_INPUT)} placeholder="Number or client" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
         </div>
         {list.isLoading ? (
           <div className="grid place-items-center py-16"><Spinner /></div>
         ) : list.data?.length ? (
-          <div className="divide-y divide-stone-100">
+          <div className="divide-y divide-stone-200/50">
             {list.data.map((i) => <InvoiceRow key={i.id} inv={i} onOpen={() => open(i.id)} />)}
           </div>
         ) : (
@@ -200,7 +201,7 @@ function BillingSettings() {
 
   return (
     <form onSubmit={submit} className="grid gap-5 lg:grid-cols-2">
-      <section className="card space-y-3 p-5">
+      <section className={cn(GLASS_CARD, "space-y-3 p-5")}>
         <h3 className="text-sm font-bold text-stone-900">Your company (printed on every invoice)</h3>
         {text("legal_name", "Legal name", { placeholder: p.org_name, maxLength: 200 })}
         <div className="grid grid-cols-2 gap-3">
@@ -229,7 +230,7 @@ function BillingSettings() {
         </div>
       </section>
 
-      <section className="card space-y-3 p-5">
+      <section className={cn(GLASS_CARD, "space-y-3 p-5")}>
         <h3 className="text-sm font-bold text-stone-900">Bank details (for the client to pay)</h3>
         <div className="grid grid-cols-2 gap-3">
           {(
@@ -251,7 +252,7 @@ function BillingSettings() {
         </div>
       </section>
 
-      <section className="card space-y-3 p-5 lg:col-span-2">
+      <section className={cn(GLASS_CARD, "space-y-3 p-5 lg:col-span-2")}>
         <h3 className="text-sm font-bold text-stone-900">Defaults for new invoices</h3>
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
           {text("tax_prefix", "Tax invoice prefix", { maxLength: 15, required: true }, taxPrefixErr)}

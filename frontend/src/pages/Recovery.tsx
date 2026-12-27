@@ -1,10 +1,12 @@
 /* Undo & Recovery Center: bring back deleted leads, see who changed what, undo a change or a whole bulk action. */
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router";
-import { ArchiveRestore, ChevronDown, History, Info, Lock, RotateCcw, Search, Trash2, Undo2, X } from "lucide-react";
+import { ArchiveRestore, ChevronDown, History, Info, Lock, Search, Trash2, Undo2, X } from "lucide-react";
 import { toast } from "sonner";
-import { Avatar, EmptyState, PageHeader, PageLoader, StagePill, StatTile } from "@/components/ui";
+import { Avatar, EmptyState, PageHeader, PageLoader, StagePill } from "@/components/ui";
 import { Seg, Tabs } from "@/components/hrui";
+import { GLASS_INPUT } from "@/components/MoneyGlass";
+import { FLOAT_GLASS, PeopleStage } from "@/components/PeopleVisuals";
 import { errorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { STAGE_MAP } from "@/lib/constants";
@@ -95,12 +97,21 @@ function Bin() {
         </div>
       ))}
 
-      <div className="card overflow-hidden">
-        <div className="flex flex-wrap items-center gap-3 border-b border-stone-100 px-5 py-3">
+      <div className={cn(FLOAT_GLASS, "overflow-hidden")}>
+        <div className="flex flex-wrap items-center gap-3 border-b border-stone-200/60 px-5 py-3">
           <div className="relative min-w-56 flex-1">
             <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-stone-400" />
-            <input className="input pl-9" placeholder="Search deleted leads by name, phone, company" value={text} onChange={(e) => setText(e.target.value)} aria-label="Search deleted leads" />
+            <input className={cn("input pl-9", GLASS_INPUT)} placeholder="Search deleted leads by name, phone, company" value={text} onChange={(e) => setText(e.target.value)} aria-label="Search deleted leads" />
           </div>
+          {ids.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setPicked(all ? new Set() : new Set(ids))}
+              className="rounded-full border border-stone-200 bg-white/80 px-3 py-1.5 text-xs font-semibold text-stone-600 hover:bg-white"
+            >
+              {all ? "Clear selection" : `Select all (${ids.length})`}
+            </button>
+          )}
           {picked.size > 0 && (
             <div className="flex items-center gap-2">
               <span className="text-sm font-bold text-brand-900">{picked.size} selected</span>
@@ -116,44 +127,55 @@ function Bin() {
           )}
         </div>
         {data.items.length ? (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-stone-200 bg-stone-50 text-left text-[11px] font-semibold uppercase tracking-wider text-stone-500">
-                  <th className="w-10 py-3 pl-5"><input type="checkbox" className="size-4 accent-brand-600" checked={all} onChange={() => setPicked(all ? new Set() : new Set(ids))} aria-label="Select all" /></th>
-                  <th className="px-4 py-3">Lead</th>
-                  <th className="px-4 py-3">Stage</th>
-                  <th className="px-4 py-3">Owner</th>
-                  <th className="px-4 py-3">Deleted by</th>
-                  <th className="px-5 py-3 text-right"> </th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.items.map((l) => (
-                  <tr key={l.id} className={cn("border-b border-stone-100 last:border-0", picked.has(l.id) && "bg-brand-50/60")}>
-                    <td className="py-3 pl-5">
-                      <input type="checkbox" className="size-4 accent-brand-600" checked={picked.has(l.id)} aria-label={`Select ${l.name}`}
-                        onChange={() => setPicked((s) => { const n = new Set(s); if (n.has(l.id)) n.delete(l.id); else n.add(l.id); return n; })} />
-                    </td>
-                    <td className="px-4 py-3">
-                      <p className="font-semibold text-stone-900">{l.name}</p>
-                      <p className="text-xs tabular-nums text-stone-500">{[phoneDisplay(l.phone), l.company, l.deal_value ? inr(l.deal_value) : null].filter((x) => x && x !== "—").join(" · ") || "—"}</p>
-                    </td>
-                    <td className="px-4 py-3"><StagePill stage={l.stage} /></td>
-                    <td className="px-4 py-3 text-stone-600">{l.owner_name ?? <span className="text-stone-400">Unassigned</span>}</td>
-                    <td className="px-4 py-3">
-                      <p className="font-medium text-stone-700">{l.deleted_by_name}</p>
-                      <p className="text-xs text-stone-500" title={dateTime(l.deleted_at)}>{relTime(l.deleted_at)}</p>
-                    </td>
-                    <td className="px-5 py-3 text-right">
-                      <button className="btn-outline px-3 py-1.5 text-xs" disabled={restore.isPending} onClick={() => doRestore([l.id])}>
-                        <ArchiveRestore className="size-3.5" /> Restore
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="grid gap-3.5 p-4 sm:grid-cols-2 lg:grid-cols-3">
+            {data.items.map((l) => {
+              const on = picked.has(l.id);
+              return (
+                <div
+                  key={l.id}
+                  className={cn(
+                    "group relative flex flex-col justify-between rounded-2xl border p-4 transition duration-200",
+                    on
+                      ? "border-brand-400 bg-brand-50/75 shadow-sm ring-1 ring-brand-400/40"
+                      : "border-white/85 bg-white/70 hover:-translate-y-0.5 hover:border-brand-300/70 hover:bg-white/95 hover:shadow-md",
+                  )}
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <label className="flex min-w-0 cursor-pointer items-center gap-2.5">
+                        <input
+                          type="checkbox"
+                          className="size-4 accent-brand-600"
+                          checked={on}
+                          aria-label={`Select ${l.name}`}
+                          onChange={() => setPicked((s) => { const n = new Set(s); if (n.has(l.id)) n.delete(l.id); else n.add(l.id); return n; })}
+                        />
+                        <Avatar name={l.name} size="sm" />
+                        <span className="min-w-0">
+                          <span className="block truncate text-sm font-bold text-stone-900">{l.name}</span>
+                          <span className="block truncate text-[11px] tabular-nums text-stone-500">
+                            {[phoneDisplay(l.phone), l.company].filter((x) => x && x !== "—").join(" · ") || "—"}
+                          </span>
+                        </span>
+                      </label>
+                      <StagePill stage={l.stage} />
+                    </div>
+                    <div className="mt-3 flex items-center justify-between text-[11px] text-stone-500">
+                      <span>Owner: <b className="text-stone-700">{l.owner_name ?? "Unassigned"}</b></span>
+                      {l.deal_value ? <span className="font-bold text-stone-800">{inr(l.deal_value)}</span> : null}
+                    </div>
+                  </div>
+                  <div className="mt-3 flex items-center justify-between border-t border-stone-200/60 pt-2.5">
+                    <span className="truncate text-[11px] text-stone-400" title={dateTime(l.deleted_at)}>
+                      By {l.deleted_by_name} · {relTime(l.deleted_at)}
+                    </span>
+                    <button className="btn-primary px-3 py-1 text-xs" disabled={restore.isPending} onClick={() => doRestore([l.id])}>
+                      <ArchiveRestore className="size-3.5" /> Restore
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         ) : (
           <EmptyState icon={<ArchiveRestore className="size-6" />} title={q ? "No deleted lead matches" : "Nothing deleted"} hint="Deleted leads wait here so you can bring them back." />
@@ -226,7 +248,7 @@ function BatchCard({ b, fmt, open, onToggle }: { b: AuditBatch; fmt: (f: string,
   }
   const lead = b.count === 1 ? b.entries[0].lead_name : null;
   return (
-    <div className={cn("card overflow-hidden", b.undone && "opacity-70")}>
+    <div className={cn(FLOAT_GLASS, "overflow-hidden", b.undone && "opacity-70")}>
       <div className="flex flex-wrap items-center gap-3 px-5 py-3.5">
         <Avatar name={b.user_name} size="sm" />
         <button className="min-w-0 flex-1 text-left" onClick={onToggle} aria-expanded={open}>
@@ -293,9 +315,16 @@ function HistoryTab({ leadId, clearLead }: { leadId?: number; clearLead: () => v
         {isFetching && <span className="text-xs text-stone-400">Updating…</span>}
       </div>
       {data.batches.length ? (
-        data.batches.map((b) => <BatchCard key={b.batch} b={b} fmt={fmt} open={open === b.batch} onToggle={() => setOpen(open === b.batch ? null : b.batch)} />)
+        <div className="relative space-y-3 pl-6 before:absolute before:bottom-3 before:left-2.5 before:top-3 before:w-0.5 before:bg-linear-to-b before:from-brand-400 before:via-brand-200 before:to-transparent">
+          {data.batches.map((b) => (
+            <div key={b.batch} className="relative">
+              <span className={cn("absolute -left-[19px] top-4 size-3 rounded-full ring-4 ring-paper", b.undone ? "bg-stone-300" : "bg-brand-500")} />
+              <BatchCard b={b} fmt={fmt} open={open === b.batch} onToggle={() => setOpen(open === b.batch ? null : b.batch)} />
+            </div>
+          ))}
+        </div>
       ) : (
-        <div className="card"><EmptyState icon={<History className="size-6" />} title="No changes in this period" hint="Every edit, delete and import on leads shows up here." /></div>
+        <div className={FLOAT_GLASS}><EmptyState icon={<History className="size-6" />} title="No changes in this period" hint="Every edit, delete and import on leads shows up here." /></div>
       )}
     </div>
   );
@@ -327,13 +356,36 @@ function RecoveryCenter() {
   const undoneWeek = hist.data?.batches.filter((b) => b.undone).length ?? 0;
 
   return (
-    <div className="space-y-6 animate-fade-in">
+    <PeopleStage className="space-y-6 animate-fade-in">
       <PageHeader title="Recovery Center" subtitle="Bring back deleted leads, see who changed what, and undo mistakes, even a 50-lead bulk change." />
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <StatTile label="Deleted leads" value={bin.data?.items.length ?? "—"} icon={<Trash2 />} hint="Waiting in the bin" onClick={() => set({ tab: "bin" })} active={tab === "bin"} />
-        <StatTile label="Changes this week" value={hist.data?.batches.length ?? "—"} icon={<History />} hint="Saves, imports and bulk actions" onClick={() => set({ tab: "history" })} active={tab === "history"} />
-        <StatTile label="Deletes this week" value={deletedWeek} icon={<ArchiveRestore />} hint="Times leads were deleted" />
-        <StatTile label="Undone this week" value={undoneWeek} icon={<RotateCcw />} hint="Changes rolled back" />
+      {/* Dark-Jade Time-Machine Command Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl bg-qorvex px-5 py-3.5 text-white shadow-[0_18px_45px_-18px_rgb(3_45_35/0.5)]">
+        <div className="flex flex-wrap items-center gap-3 text-xs">
+          <span className="inline-flex items-center gap-2 font-bold uppercase tracking-wider text-brand-200">
+            <span className="size-2 animate-pulse rounded-full bg-brand-400" />
+            Time Machine
+          </span>
+          <button
+            type="button"
+            onClick={() => set({ tab: "bin", lead: null })}
+            className={cn("rounded-full px-3 py-1 font-semibold transition", tab === "bin" ? "bg-white text-ink-950 shadow-xs" : "bg-white/10 text-stone-200 hover:bg-white/20")}
+          >
+            <b>{bin.data?.items.length ?? "—"}</b> in recycle bin
+          </button>
+          <button
+            type="button"
+            onClick={() => set({ tab: "history" })}
+            className={cn("rounded-full px-3 py-1 font-semibold transition", tab === "history" ? "bg-white text-ink-950 shadow-xs" : "bg-white/10 text-stone-200 hover:bg-white/20")}
+          >
+            <b>{hist.data?.batches.length ?? "—"}</b> changes this week
+          </button>
+          <span className="hidden rounded-full bg-white/10 px-3 py-1 font-semibold text-amber-200 sm:inline-flex">
+            <b>{deletedWeek}</b> deletes
+          </span>
+          <span className="hidden rounded-full bg-white/10 px-3 py-1 font-semibold text-brand-200 sm:inline-flex">
+            <b>{undoneWeek}</b> undone
+          </span>
+        </div>
       </div>
       <Tabs<Tab>
         tabs={[["bin", <><Trash2 className="size-4" /> Deleted leads</>], ["history", <><History className="size-4" /> Change history</>]]}
@@ -341,6 +393,6 @@ function RecoveryCenter() {
         onChange={(t) => set({ tab: t, lead: t === "bin" ? null : params.get("lead") })}
       />
       {tab === "bin" ? <Bin /> : <HistoryTab leadId={leadId} clearLead={() => set({ lead: null })} />}
-    </div>
+    </PeopleStage>
   );
 }

@@ -1,8 +1,10 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router";
-import { AlarmClock, FileSignature, Plus, Search, Timer } from "lucide-react";
+import { AlarmClock, CheckCircle2, Clock3, FileSignature, FileText, Plus, Search, Timer } from "lucide-react";
 import { toast } from "sonner";
 import { AgreementEditor, AgreementPanel, AgreementRow } from "@/components/agreements";
+import { Money3DStats } from "@/components/Money3DStats";
+import { GLASS_CARD, GLASS_INPUT } from "@/components/MoneyGlass";
 import { Seg, Tabs, Toggle } from "@/components/hrui";
 import { SignaturePad } from "@/components/SignaturePad";
 import { EmptyState, PageHeader, Spinner, StatTile } from "@/components/ui";
@@ -65,31 +67,30 @@ function AgreementsTab({ params, setParams }: { params: URLSearchParams; setPara
   const list = useAgreements({ status_: status === "all" ? undefined : status, q: q.trim() || undefined });
   const openId = Number(params.get("agreement")) || null;
   const s = summary.data;
-  const tiles: [string, string, string, string][] = [
-    ["Awaiting signature", s ? String(s.awaiting) : "–", "text-amber-700", "sent"],
-    ["Link expired", s ? String(s.expired) : "–", "text-rose-600", "expired"],
-    ["Signed", s ? String(s.signed) : "–", "text-emerald-700", "signed"],
-    ["Signed value", s ? rupees(s.signed_value) : "–", "text-stone-900", "signed"],
-  ];
   return (
     <>
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {tiles.map(([label, value, tone, f]) => (
-          <StatTile key={label} label={label} value={value} tone={tone} onClick={() => setStatus(f)} />
-        ))}
-      </div>
-      <div className="card">
-        <div className="flex flex-wrap items-center gap-3 border-b border-stone-100 px-5 py-3">
+      <Money3DStats
+        title="Agreement pipeline"
+        subtitle="Click any 3D pillar to filter agreements"
+        bars={[
+          { key: "sent", label: "Awaiting signature", value: s?.awaiting ?? 0, displayValue: s ? String(s.awaiting) : "–", color: "#d97706", icon: Clock3, active: status === "sent", onClick: () => setStatus("sent") },
+          { key: "expired", label: "Link expired", value: s?.expired ?? 0, displayValue: s ? String(s.expired) : "–", color: "#e11d48", icon: AlarmClock, active: status === "expired", onClick: () => setStatus("expired") },
+          { key: "signed", label: "Signed", value: s?.signed ?? 0, displayValue: s ? String(s.signed) : "–", color: "#00b484", icon: CheckCircle2, active: status === "signed", onClick: () => setStatus("signed") },
+          { key: "draft", label: `Drafts · ${s ? rupees(s.signed_value) : "–"}`, value: s?.draft ?? 0, displayValue: s ? String(s.draft) : "–", color: "#16171a", icon: FileText, active: status === "draft", onClick: () => setStatus("draft") },
+        ]}
+      />
+      <div className={GLASS_CARD}>
+        <div className="flex flex-wrap items-center gap-3 border-b border-stone-200/60 px-5 py-3">
           <Seg value={status} onChange={setStatus} options={A_FILTERS} />
           <div className="relative ml-auto w-full sm:w-64">
             <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-stone-400" />
-            <input className="input py-2 pl-9" placeholder="Number, client or title" value={q} onChange={(e) => setQ(e.target.value)} />
+            <input className={cn("input py-2 pl-9", GLASS_INPUT)} placeholder="Number, client or title" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
         </div>
         {list.isLoading ? (
           <div className="grid place-items-center py-16"><Spinner /></div>
         ) : list.data?.length ? (
-          <div className="divide-y divide-stone-100">
+          <div className="divide-y divide-stone-200/50">
             {list.data.map((a) => <AgreementRow key={a.id} a={a} onOpen={() => setParams({ agreement: String(a.id) }, { replace: true })} />)}
           </div>
         ) : (
@@ -137,7 +138,18 @@ function ResponseTab() {
         <Tile label="Not answered yet" value={s ? String(s.waiting) : "–"} tone={s?.waiting ? "text-amber-700" : "text-stone-900"} />
       </div>
 
-      <div className="card">
+      <Money3DStats
+        title="Response-time SLA breakdown"
+        subtitle={s ? `${s.responded} of ${s.leads} leads answered · ${s.on_time_pct ?? 0}% on time` : undefined}
+        bars={[
+          { key: "open", label: "Open breaches", value: s?.open ?? 0, displayValue: s ? String(s.open) : "–", color: "#e11d48", icon: AlarmClock, active: kind === "all", onClick: () => setKind("all") },
+          { key: "first", label: "First response", value: s?.open_by_kind.first_response ?? 0, displayValue: s ? String(s.open_by_kind.first_response ?? 0) : "–", color: "#d97706", icon: Timer, active: kind === "first_response", onClick: () => setKind("first_response") },
+          { key: "followup", label: "Follow-up overdue", value: s?.open_by_kind.followup ?? 0, displayValue: s ? String(s.open_by_kind.followup ?? 0) : "–", color: "#4f46e5", icon: Clock3, active: kind === "followup", onClick: () => setKind("followup") },
+          { key: "stage", label: "Stuck in stage", value: s?.open_by_kind.stage ?? 0, displayValue: s ? String(s.open_by_kind.stage ?? 0) : "–", color: "#00b484", icon: CheckCircle2, active: kind === "stage", onClick: () => setKind("stage") },
+        ]}
+      />
+
+      <div className={GLASS_CARD}>
         <div className="flex flex-wrap items-center gap-3 border-b border-stone-100 px-5 py-3">
           <Seg value={state} onChange={setState} options={[["open", `Open${s ? ` · ${s.open}` : ""}`], ["resolved", "Closed"]]} />
           <Seg value={kind} onChange={setKind} options={KIND_FILTERS} />
@@ -333,7 +345,7 @@ function AgreementSettingsForm() {
   const num = (k: keyof Form) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: Number(e.target.value) });
 
   return (
-    <form onSubmit={submit} className="card space-y-4 p-5">
+    <form onSubmit={submit} className={cn(GLASS_CARD, "space-y-4 p-5")}>
       <h3 className="text-sm font-bold text-stone-900">Agreements</h3>
       <div className="grid grid-cols-2 gap-3">
         <label className="col-span-2 text-xs">

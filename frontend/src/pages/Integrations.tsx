@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Link, useSearchParams } from "react-router";
-import { AlertTriangle, CheckCircle2, ChevronRight, Copy, FlaskConical, Plug, RefreshCw, Trash2, X } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronRight, Copy, FlaskConical, Plug, RefreshCw, Search, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Seg, Toggle } from "@/components/hrui";
+import { ProviderLogo } from "@/components/IntegrationLogos";
+import { FLOAT_GLASS, FLOAT_HOVER, PeopleStage } from "@/components/PeopleVisuals";
 import { EmptyState, PageHeader, Spinner } from "@/components/ui";
 import { api, errorMessage } from "@/lib/api";
 import { cn, dateTime, relTime } from "@/lib/format";
@@ -25,35 +27,28 @@ import {
 } from "@/lib/integrations";
 import { useUsers } from "@/lib/queries";
 
-const TILE: Record<string, string> = {
-  justdial: "bg-orange-500",
-  indiamart: "bg-red-600",
-  google_sheets: "bg-emerald-600",
-  meta: "bg-blue-600",
-  shopify: "bg-lime-600",
-};
-const INITIALS: Record<string, string> = { justdial: "Jd", indiamart: "IM", google_sheets: "GS", meta: "M", shopify: "S" };
-
-function Tile({ provider, className }: { provider: string; className?: string }) {
-  return (
-    <span className={cn("grid size-10 shrink-0 place-items-center rounded-xl text-sm font-bold text-white", TILE[provider] ?? "bg-stone-500", className)}>
-      {INITIALS[provider] ?? provider[0]?.toUpperCase()}
-    </span>
-  );
-}
-
 export default function Integrations() {
   const [params, setParams] = useSearchParams();
+  const [filter, setFilter] = useState<"all" | "connected" | "available">("all");
+  const [q, setQ] = useState("");
   const openId = Number(params.get("id")) || null;
   const catalog = useCatalog();
   const list = useIntegrations();
   const create = useIntegrationMutation((provider: string) => api.post<Integration>("/api/integrations", { provider }).then((r) => r.data));
 
   const groups = useMemo(() => {
+    const connectedProviders = new Set((list.data ?? []).map((i) => i.provider));
+    const needle = q.trim().toLowerCase();
     const m = new Map<string, CatalogItem[]>();
-    for (const c of catalog.data ?? []) m.set(c.group, [...(m.get(c.group) ?? []), c]);
+    for (const c of catalog.data ?? []) {
+      const has = connectedProviders.has(c.provider);
+      if (filter === "connected" && !has) continue;
+      if (filter === "available" && has) continue;
+      if (needle && !`${c.label} ${c.blurb} ${c.group}`.toLowerCase().includes(needle)) continue;
+      m.set(c.group, [...(m.get(c.group) ?? []), c]);
+    }
     return [...m.entries()];
-  }, [catalog.data]);
+  }, [catalog.data, list.data, filter, q]);
 
   const connect = (c: CatalogItem) =>
     create.mutate(c.provider, {
@@ -67,23 +62,156 @@ export default function Integrations() {
   if (catalog.isLoading || list.isLoading) return <div className="grid place-items-center py-24"><Spinner /></div>;
   if (catalog.isError || list.isError) return <EmptyState icon={<Plug className="size-6" />} title="Couldn't load integrations" hint={errorMessage(catalog.error ?? list.error)} />;
 
+  const allInt = list.data ?? [];
+  const activeCount = allInt.filter((i) => i.enabled).length;
+  const leadsToday = allInt.reduce((s, i) => s + i.leads_24h, 0);
+  const leadsTotal = allInt.reduce((s, i) => s + i.leads_created, 0);
+
   return (
-    <div className="space-y-8">
-      <PageHeader title="Lead Sources" subtitle="Bring leads in from where your customers find you. Each new enquiry lands in Leads, assigned and scored." />
+    <PeopleStage className="space-y-7">
+      <PageHeader title="Integrations" subtitle="Connect Meta, Google Sheets, JustDial, IndiaMART & Shopify so enquiries flow straight into Leads." />
+
+      {/* Visual Lead Flow Canvas */}
+      <div className={cn(FLOAT_GLASS, "overflow-hidden p-5 sm:p-6")}>
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-4">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-wider text-brand-700">Live Capture Flow</p>
+            <h2 className="text-base font-bold text-stone-900">How enquiries enter Qorvex</h2>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="rounded-full bg-brand-50 px-3 py-1 font-semibold text-brand-800 ring-1 ring-brand-200/70">
+              <b>{activeCount}</b> active
+            </span>
+            <span className="rounded-full bg-white/80 px-3 py-1 font-semibold text-stone-700 ring-1 ring-stone-200/70">
+              <b>{leadsToday}</b> today · <b>{leadsTotal}</b> total
+            </span>
+          </div>
+        </div>
+
+        <div className="grid items-center gap-4 lg:grid-cols-[1fr_auto_220px_auto_200px]">
+          {/* Source Nodes */}
+          <div className="flex flex-wrap items-center gap-2.5">
+            {(catalog.data ?? []).map((c) => {
+              const mine = allInt.filter((i) => i.provider === c.provider);
+              const live = mine.some((i) => i.enabled);
+              return (
+                <button
+                  key={c.provider}
+                  type="button"
+                  onClick={() => (mine.length ? setParams({ id: String(mine[0].id) }, { replace: true }) : c.ready && connect(c))}
+                  className={cn(
+                    "group flex items-center gap-2 rounded-2xl border px-3 py-2 text-left transition hover:-translate-y-0.5",
+                    live
+                      ? "border-brand-300 bg-white/95 shadow-sm ring-1 ring-brand-300/40"
+                      : "border-white/80 bg-white/60 opacity-80 hover:opacity-100",
+                  )}
+                >
+                  <ProviderLogo provider={c.provider} className="size-8 rounded-xl" />
+                  <span>
+                    <span className="block text-xs font-bold text-stone-900">{c.label}</span>
+                    <span className="block text-[10px] text-stone-500">
+                      {!c.ready ? "Soon" : live ? `${mine.reduce((s, x) => s + x.leads_24h, 0)} today` : "Click to connect"}
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="hidden items-center gap-1 lg:flex">
+            <span className="h-0.5 w-8 bg-linear-to-r from-brand-300 to-brand-500" />
+            <span className="size-2 animate-pulse rounded-full bg-brand-500" />
+          </div>
+
+          {/* Center Qorvex Hub */}
+          <div className="rounded-2xl bg-qorvex p-4 text-center text-white shadow-[0_14px_35px_-12px_rgb(0_180_132/0.45)]">
+            <p className="text-[10px] font-bold uppercase tracking-widest text-brand-300">Qorvex Engine</p>
+            <p className="mt-1 text-sm font-bold">Dedupe · Assign · Score</p>
+            <p className="mt-0.5 text-[11px] text-stone-300">Instant lead routing</p>
+          </div>
+
+          <div className="hidden items-center gap-1 lg:flex">
+            <span className="size-2 animate-pulse rounded-full bg-brand-500" />
+            <span className="h-0.5 w-8 bg-linear-to-r from-brand-500 to-brand-300" />
+          </div>
+
+          {/* Destinations */}
+          <div className="flex flex-wrap gap-2 lg:flex-col">
+            <Link to="/leads" className="rounded-xl border border-white/80 bg-white/80 px-3 py-1.5 text-xs font-bold text-stone-800 shadow-xs transition hover:border-brand-300 hover:text-brand-700">
+              → Leads Pipeline
+            </Link>
+            <Link to="/queue" className="rounded-xl border border-white/80 bg-white/80 px-3 py-1.5 text-xs font-bold text-stone-800 shadow-xs transition hover:border-brand-300 hover:text-brand-700">
+              → Call Queue
+            </Link>
+          </div>
+        </div>
+      </div>
+
+      {/* Filter & Search Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="relative w-full sm:w-72">
+          <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-stone-400" />
+          <input
+            className="w-full rounded-full border border-white/85 bg-white/75 py-2 pl-9 pr-4 text-xs text-stone-800 placeholder:text-stone-400 backdrop-blur-md transition focus:border-brand-400 focus:bg-white focus:outline-none"
+            placeholder="Search integrations…"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+          />
+        </div>
+        <div className="flex items-center gap-1 rounded-full border border-white/85 bg-white/70 p-1 text-xs backdrop-blur-md">
+          {(["all", "connected", "available"] as const).map((k) => (
+            <button
+              key={k}
+              type="button"
+              onClick={() => setFilter(k)}
+              className={cn(
+                "rounded-full px-3 py-1 font-semibold capitalize transition",
+                filter === k ? "bg-qorvex text-white shadow-xs" : "text-stone-600 hover:text-stone-900",
+              )}
+            >
+              {k}
+            </button>
+          ))}
+        </div>
+      </div>
 
       {groups.map(([group, items]) => (
         <section key={group} className="space-y-3">
           <h2 className="text-xs font-bold uppercase tracking-wider text-stone-500">{group}</h2>
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          <div className="grid gap-5 pt-1 md:grid-cols-2 xl:grid-cols-3">
             {items.map((c) => {
-              const mine = (list.data ?? []).filter((i) => i.provider === c.provider);
+              const mine = allInt.filter((i) => i.provider === c.provider);
+              const isConnected = mine.length > 0;
+              const featured = c.provider === "meta" || c.provider === "indiamart";
               return (
-                <div key={c.provider} className="card flex flex-col p-5">
-                  <div className="flex items-start gap-3">
-                    <Tile provider={c.provider} />
+                <div
+                  key={c.provider}
+                  className={cn(
+                    FLOAT_GLASS,
+                    FLOAT_HOVER,
+                    "flex flex-col p-5",
+                    featured && "md:col-span-2 xl:col-span-1 bg-linear-to-br from-white/85 via-white/70 to-brand-50/50",
+                  )}
+                >
+                  {/* Floating top-right status badge */}
+                  <span
+                    className={cn(
+                      "absolute -top-2.5 right-4 rounded-full border border-white/90 px-2.5 py-0.5 text-[10px] font-bold shadow-sm backdrop-blur-md",
+                      !c.ready
+                        ? "bg-stone-100/95 text-stone-500"
+                        : isConnected
+                          ? "bg-emerald-50/95 text-emerald-700"
+                          : "bg-white/95 text-stone-500",
+                    )}
+                  >
+                    {!c.ready ? "Coming soon" : isConnected ? `${mine.length} connected` : "Ready"}
+                  </span>
+
+                  <div className="flex items-start gap-3.5">
+                    <ProviderLogo provider={c.provider} />
                     <div className="min-w-0 flex-1">
-                      <p className="font-bold text-stone-900">{c.label}</p>
-                      <p className="mt-0.5 text-xs text-stone-500">{c.blurb}</p>
+                      <p className="text-base font-bold text-stone-900">{c.label}</p>
+                      <p className="mt-0.5 text-xs leading-relaxed text-stone-500">{c.blurb}</p>
                     </div>
                   </div>
                   {mine.length > 0 && (
@@ -92,7 +220,7 @@ export default function Integrations() {
                         <li key={i.id}>
                           <button
                             onClick={() => setParams({ id: String(i.id) }, { replace: true })}
-                            className="flex w-full items-center gap-2 rounded-xl border border-stone-200 px-3 py-2 text-left text-sm hover:border-stone-300 hover:bg-stone-50"
+                            className="flex w-full items-center gap-2 rounded-2xl border border-white/80 bg-white/65 px-3 py-2 text-left text-sm backdrop-blur-sm transition hover:border-brand-300 hover:bg-white"
                           >
                             <span className={cn("size-2 shrink-0 rounded-full", !i.enabled ? "bg-stone-300" : i.failed_24h || i.last_error ? "bg-amber-500" : "bg-emerald-500")} />
                             <span className="min-w-0 flex-1 truncate font-semibold text-stone-800">{i.name}</span>
@@ -108,10 +236,10 @@ export default function Integrations() {
                   )}
                   <div className="mt-auto pt-4">
                     {!c.ready ? (
-                      <span className="inline-block rounded-full bg-stone-100 px-2.5 py-1 text-xs font-semibold text-stone-500">Coming soon</span>
+                      <span className="inline-block rounded-full bg-stone-100/80 px-3 py-1 text-xs font-semibold text-stone-500">Coming soon</span>
                     ) : mine.length === 0 ? (
                       <button className="btn-primary py-2" disabled={create.isPending} onClick={() => connect(c)}>
-                        <Plug className="size-4" /> Connect
+                        <Plug className="size-4" /> Connect {c.label}
                       </button>
                     ) : (
                       <button className="text-xs font-semibold text-brand-700 hover:underline" disabled={create.isPending} onClick={() => connect(c)}>
@@ -127,7 +255,7 @@ export default function Integrations() {
       ))}
 
       {openId && <IntegrationDrawer id={openId} onClose={() => setParams({}, { replace: true })} />}
-    </div>
+    </PeopleStage>
   );
 }
 
@@ -144,7 +272,7 @@ function IntegrationDrawer({ id, onClose }: { id: number; onClose: () => void })
   return createPortal(
     <div className="fixed inset-0 z-50 flex justify-end">
       <div className="absolute inset-0 bg-stone-900/30 backdrop-blur-[1px] animate-fade-in" onClick={onClose} />
-      <aside className="relative flex h-full w-full max-w-3xl animate-fade-in flex-col bg-white shadow-pop" role="dialog" aria-label="Integration">
+      <aside className="relative flex h-full w-full max-w-3xl animate-fade-in flex-col border-l border-white/80 bg-paper/92 shadow-pop backdrop-blur-2xl" role="dialog" aria-label="Integration">
         {!i ? (
           <div className="grid flex-1 place-items-center">{q.isError ? <p className="text-sm text-stone-500">{errorMessage(q.error)}</p> : <Spinner />}</div>
         ) : (
@@ -165,8 +293,8 @@ function DrawerBody({ i, onClose }: { i: Integration; onClose: () => void }) {
 
   return (
     <>
-      <header className="flex items-start gap-3 border-b border-stone-100 px-6 py-4">
-        <Tile provider={i.provider} />
+      <header className="flex items-start gap-3 border-b border-white/70 bg-white/70 px-6 py-4 backdrop-blur-md">
+        <ProviderLogo provider={i.provider} />
         <div className="min-w-0 flex-1">
           <h2 className="text-lg font-bold text-stone-900">{i.name}</h2>
           <p className="text-xs text-stone-500">

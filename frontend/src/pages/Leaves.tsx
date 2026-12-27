@@ -1,8 +1,11 @@
 import { useMemo, useState, type FormEvent } from "react";
-import { CalendarPlus, Check, Clock, Palmtree, Pencil, X } from "lucide-react";
+import { AlertTriangle, CalendarPlus, Check, Clock, Palmtree, Pencil, X } from "lucide-react";
 import { toast } from "sonner";
 import { MonthPicker, Seg, Stat, Tabs } from "@/components/hrui";
+import { GLASS_SUB, GlassModal, STUDIO_INPUT } from "@/components/MoneyGlass";
+import { FLOAT_GLASS, LeaveRingGrid, PeopleStage } from "@/components/PeopleVisuals";
 import { Avatar, EmptyState, Modal, PageHeader, PageLoader, Spinner } from "@/components/ui";
+import { invalidInputCls } from "@/lib/moneyValidation";
 import { api, errorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { cn, dateTime, relTime } from "@/lib/format";
@@ -49,33 +52,26 @@ function Balance() {
   const meta = bal.data._meta;
   const show = (["casual", "sick", "earned", "comp_off"] as LeaveType[]).filter((t) => (t === "comp_off" ? meta.comp_off_enabled : meta.balance_enabled));
   if (!show.length) return null;
+  const colors: Record<string, string> = { casual: "#0ea5e9", sick: "#e11d48", earned: "#00b484", comp_off: "#4f46e5" };
   return (
-    <div className={cn("grid grid-cols-2 gap-3", show.length >= 4 ? "lg:grid-cols-4" : "lg:grid-cols-3")}>
-      {show.map((k) => {
+    <LeaveRingGrid
+      items={show.map((k) => {
         const b = bal.data[k];
         const quota = b.quota ?? 0;
-        return (
-          <div key={k} className="stat-tile">
-            <p className="stat-label relative flex items-center justify-between">
-              {b.label}
-              <span className={cn("rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase", TYPE_TONE[k])}>{LEAVE_LABEL[k]}</span>
-            </p>
-            <p className="stat-value relative">
-              {b.available ?? 0}
-              <span className="ml-1 text-sm font-medium text-stone-400">/ {quota} left</span>
-            </p>
-            <div className="relative mt-2.5 flex h-1.5 overflow-hidden rounded-full bg-stone-100">
-              <div className="bg-brand-600" style={{ width: `${(b.used / (quota || 1)) * 100}%` }} />
-              <div className="bg-amber-400" style={{ width: `${(b.pending / (quota || 1)) * 100}%` }} />
-            </div>
-            <p className="mt-1.5 text-[11px] text-stone-400">
-              {k === "comp_off" ? `${meta.comp_off_earned} earned this year · ` : ""}
-              {b.used} used{b.pending ? ` · ${b.pending} pending` : ""}
-            </p>
-          </div>
-        );
+        const left = b.available ?? 0;
+        return {
+          key: k,
+          label: b.label,
+          tag: LEAVE_LABEL[k],
+          available: left,
+          quota,
+          used: b.used,
+          pending: b.pending,
+          color: colors[k] ?? "#00b484",
+          hint: k === "comp_off" ? `${meta.comp_off_earned} earned` : undefined,
+        };
       })}
-    </div>
+    />
   );
 }
 
@@ -85,7 +81,7 @@ export function Away() {
   if (!sm || (!sm.on_leave_today.length && !sm.upcoming_leave.length)) return null;
   const upcoming = sm.upcoming_leave.filter((l) => l.start_date > today);
   return (
-    <div className="card p-5">
+    <div className={cn(FLOAT_GLASS, "p-5")}>
       <h3 className="mb-3 text-sm font-bold text-stone-900">Who's away</h3>
       <div className="flex flex-wrap gap-2">
         {sm.on_leave_today.map((p) => (
@@ -201,9 +197,27 @@ function ApplyModal({ open, onClose, editing }: { open: boolean; onClose: () => 
     return f.half_day && single && n ? 0.5 : n;
   }, [settings, f, single, perm]);
   const avail = bal?.[f.leave_type]?.available;
+  const sm = useHRSummary().data;
+  const targetEnd = perm ? f.start_date : f.end_date;
+  const timeErr = perm && f.from_time && f.to_time && f.to_time <= f.from_time ? "End time must be after start time" : null;
+  const dateErr = !perm && f.start_date && f.end_date && f.end_date < f.start_date ? "End date can't be before start date" : null;
+  const overBalance = avail != null && days > avail && !perm;
+  const overlaps = useMemo(() => {
+    if (!sm || !f.start_date || !targetEnd) return [];
+    const names = new Set<string>();
+    for (const p of sm.on_leave_today) {
+      if (p.end_date >= f.start_date && today <= targetEnd) names.add(p.name);
+    }
+    for (const l of sm.upcoming_leave) {
+      if (l.start_date <= targetEnd && l.end_date >= f.start_date && l.user_name) names.add(l.user_name);
+    }
+    return [...names];
+  }, [sm, f.start_date, targetEnd, today]);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
+    if (timeErr) return toast.error(timeErr);
+    if (dateErr) return toast.error(dateErr);
     try {
       await save.mutateAsync({
         leave_type: f.leave_type,
@@ -223,94 +237,125 @@ function ApplyModal({ open, onClose, editing }: { open: boolean; onClose: () => 
   }
 
   return (
-    <Modal open={open} onClose={onClose} title={editing ? "Edit request" : "Apply for leave"} width="max-w-xl">
-      <form onSubmit={submit} className="space-y-4">
-        <div>
-          <label className="label">Type</label>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            {enabledTypes.map((t) => {
-              const a = bal?.[t]?.available;
-              return (
-                <button type="button" key={t} onClick={() => setF({ ...f, leave_type: t })}
-                  className={cn("rounded-xl border px-3 py-2 text-left text-sm transition", f.leave_type === t ? "border-transparent bg-qorvex text-white" : "border-stone-200 hover:border-stone-300")}>
-                  <span className="block font-semibold">{LEAVE_LABEL[t]}</span>
-                  <span className={cn("text-[11px]", f.leave_type === t ? "text-stone-300" : "text-stone-400")}>
-                    {t === "permission" ? "A few hours" : t === "wfh" ? "Counts as worked" : a == null ? "No limit" : `${a} left`}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-        {perm ? (
-          <div className="grid grid-cols-3 gap-3">
-            <div>
-              <label className="label" htmlFor="lv-day">Date</label>
-              <input id="lv-day" type="date" className="input" required value={f.start_date} onChange={(e) => setF({ ...f, start_date: e.target.value, end_date: e.target.value })} />
-            </div>
-            <div>
-              <label className="label" htmlFor="lv-ft">From</label>
-              <input id="lv-ft" type="time" className="input" required value={f.from_time} onChange={(e) => setF({ ...f, from_time: e.target.value })} />
-            </div>
-            <div>
-              <label className="label" htmlFor="lv-tt">To</label>
-              <input id="lv-tt" type="time" className="input" required value={f.to_time} onChange={(e) => setF({ ...f, to_time: e.target.value })} />
-            </div>
-          </div>
-        ) : (
-          <>
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <label className="label" htmlFor="lv-from">From</label>
-                <input id="lv-from" type="date" className="input" required value={f.start_date}
-                  onChange={(e) => setF({ ...f, start_date: e.target.value, end_date: f.end_date < e.target.value ? e.target.value : f.end_date })} />
-              </div>
-              <div>
-                <label className="label" htmlFor="lv-to">To</label>
-                <input id="lv-to" type="date" className="input" required min={f.start_date} value={f.end_date} onChange={(e) => setF({ ...f, end_date: e.target.value })} />
-              </div>
-            </div>
-            <label className={cn("flex items-center gap-2 text-sm", single ? "text-stone-700" : "text-stone-300")}>
-              <input type="checkbox" className="size-4 accent-brand-600" disabled={!single} checked={f.half_day && single} onChange={(e) => setF({ ...f, half_day: e.target.checked })} />
-              Half day
-            </label>
-          </>
-        )}
-        <div>
-          <label className="label">Approvers</label>
-          {approvers.length === 0 ? <p className="text-xs text-stone-500">No managers to pick. An admin will decide.</p> : (
-            <div className="flex flex-wrap gap-2">
-              {approvers.map((a) => {
-                const on = approverIds.includes(a.id);
+    <GlassModal open={open} onClose={onClose} title={editing ? "Edit request" : "Apply for leave"} subtitle="Live balance impact & team overlap check" width="max-w-4xl">
+      <form onSubmit={submit} className="grid gap-5 md:grid-cols-[1fr_270px]">
+        <div className={cn(GLASS_SUB, "space-y-4 p-4")}>
+          <div>
+            <label className="label">Type</label>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {enabledTypes.map((t) => {
+                const a = bal?.[t]?.available;
                 return (
-                  <button type="button" key={a.id}
-                    onClick={() => { setTouched(true); setF({ ...f, approver_ids: on ? approverIds.filter((x) => x !== a.id) : [...approverIds, a.id] }); }}
-                    className={cn("inline-flex items-center gap-1.5 rounded-full py-1 pl-1 pr-3 text-xs font-semibold ring-1", on ? "bg-qorvex text-white ring-stone-900" : "bg-white text-stone-600 ring-stone-200 hover:ring-stone-300")}>
-                    <Avatar name={a.name} size="sm" /> {a.name}{a.reports_to && <span className={on ? "text-stone-300" : "text-stone-400"}>· your manager</span>}
+                  <button type="button" key={t} onClick={() => setF({ ...f, leave_type: t })}
+                    className={cn("rounded-xl border px-3 py-2 text-left text-sm transition", f.leave_type === t ? "border-transparent bg-qorvex text-white shadow-xs" : "border-white/80 bg-white/70 hover:bg-white")}>
+                    <span className="block font-semibold">{LEAVE_LABEL[t]}</span>
+                    <span className={cn("text-[11px]", f.leave_type === t ? "text-stone-300" : "text-stone-400")}>
+                      {t === "permission" ? "A few hours" : t === "wfh" ? "Counts as worked" : a == null ? "No limit" : `${a} left`}
+                    </span>
                   </button>
                 );
               })}
             </div>
-          )}
-          <p className="mt-1 text-[11px] text-stone-400">Everyone you pick has to approve. If you pick no one, any manager can decide.</p>
-        </div>
-        <div>
-          <label className="label" htmlFor="lv-reason">Reason</label>
-          <textarea id="lv-reason" rows={3} className="input resize-none" maxLength={1000} placeholder={perm ? "e.g. Bank work in the morning" : "e.g. Family function in Madurai"} value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} />
-        </div>
-        <div className={cn("rounded-xl px-4 py-3 text-sm", avail != null && days > avail && !perm ? "bg-rose-50 text-rose-700" : "bg-stone-50 text-stone-600")}>
-          {days === 0 ? "This date is a weekly off or holiday." : perm ? <>Lets you check in late on {fmtDate(f.start_date)}. No leave days are used.</> : f.leave_type === "wfh" ? (
-            <>Work from home for <b>{days} day{days === 1 ? "" : "s"}</b>. Check in as usual from home.</>
+          </div>
+          {perm ? (
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <label className="label" htmlFor="lv-day">Date</label>
+                <input id="lv-day" type="date" className={STUDIO_INPUT} required value={f.start_date} onChange={(e) => setF({ ...f, start_date: e.target.value, end_date: e.target.value })} />
+              </div>
+              <div>
+                <label className="label" htmlFor="lv-ft">From</label>
+                <input id="lv-ft" type="time" className={STUDIO_INPUT} required value={f.from_time} onChange={(e) => setF({ ...f, from_time: e.target.value })} />
+              </div>
+              <div>
+                <label className="label" htmlFor="lv-tt">To</label>
+                <input id="lv-tt" type="time" className={cn(STUDIO_INPUT, invalidInputCls(!!timeErr))} required value={f.to_time} onChange={(e) => setF({ ...f, to_time: e.target.value })} />
+                {timeErr && <span className="mt-1 block text-[11px] text-rose-600">{timeErr}</span>}
+              </div>
+            </div>
           ) : (
-            <>This uses <b>{days} working day{days === 1 ? "" : "s"}</b>{avail != null && <> · {avail} {LEAVE_LABEL[f.leave_type].toLowerCase()} left</>}.</>
+            <>
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="label" htmlFor="lv-from">From</label>
+                  <input id="lv-from" type="date" className={STUDIO_INPUT} required value={f.start_date}
+                    onChange={(e) => setF({ ...f, start_date: e.target.value, end_date: f.end_date < e.target.value ? e.target.value : f.end_date })} />
+                </div>
+                <div>
+                  <label className="label" htmlFor="lv-to">To</label>
+                  <input id="lv-to" type="date" className={cn(STUDIO_INPUT, invalidInputCls(!!dateErr))} required min={f.start_date} value={f.end_date} onChange={(e) => setF({ ...f, end_date: e.target.value })} />
+                  {dateErr && <span className="mt-1 block text-[11px] text-rose-600">{dateErr}</span>}
+                </div>
+              </div>
+              <label className={cn("flex items-center gap-2 text-sm", single ? "text-stone-700" : "text-stone-300")}>
+                <input type="checkbox" className="size-4 accent-brand-600" disabled={!single} checked={f.half_day && single} onChange={(e) => setF({ ...f, half_day: e.target.checked })} />
+                Half day
+              </label>
+            </>
           )}
+          <div>
+            <label className="label">Approvers</label>
+            {approvers.length === 0 ? <p className="text-xs text-stone-500">No managers to pick. An admin will decide.</p> : (
+              <div className="flex flex-wrap gap-2">
+                {approvers.map((a) => {
+                  const on = approverIds.includes(a.id);
+                  return (
+                    <button type="button" key={a.id}
+                      onClick={() => { setTouched(true); setF({ ...f, approver_ids: on ? approverIds.filter((x) => x !== a.id) : [...approverIds, a.id] }); }}
+                      className={cn("inline-flex items-center gap-1.5 rounded-full py-1 pl-1 pr-3 text-xs font-semibold ring-1 transition", on ? "bg-qorvex text-white ring-stone-900" : "bg-white/80 text-stone-600 ring-stone-200 hover:ring-stone-300")}>
+                      <Avatar name={a.name} size="sm" /> {a.name}{a.reports_to && <span className={on ? "text-stone-300" : "text-stone-400"}>· your manager</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+          <div>
+            <label className="label" htmlFor="lv-reason">Reason</label>
+            <textarea id="lv-reason" rows={2} className={cn(STUDIO_INPUT, "resize-none")} maxLength={1000} placeholder={perm ? "e.g. Bank work in the morning" : "e.g. Family function in Madurai"} value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} />
+          </div>
         </div>
-        <div className="flex justify-end gap-2 pt-1">
-          <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
-          <button className="btn-primary" disabled={save.isPending || days === 0}>{save.isPending && <Spinner className="size-4 text-white" />} {editing ? "Save changes" : "Send request"}</button>
-        </div>
+
+        {/* Live Balance Impact & Overlap Preview */}
+        <aside className="flex flex-col justify-between overflow-hidden rounded-3xl border border-white/80 bg-white/80 shadow-[0_18px_45px_-18px_rgb(3_45_35/0.25)] backdrop-blur-xl">
+          <div>
+            <div className="bg-qorvex px-4 py-3.5 text-white">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-brand-200">{LEAVE_LABEL[f.leave_type]}</p>
+              <p className="mt-0.5 text-base font-bold">
+                {perm ? `${f.from_time} – ${f.to_time}` : `${days} working day${days === 1 ? "" : "s"}`}
+              </p>
+              <p className="text-[11px] text-stone-300">{fmtRange(f.start_date, targetEnd)}</p>
+            </div>
+            <div className="space-y-3 p-4 text-xs">
+              {avail != null && !perm && (
+                <div className={cn("rounded-2xl p-3", overBalance ? "bg-rose-50 text-rose-800" : "bg-brand-50/80 text-brand-900")}>
+                  <p className="text-[10px] font-bold uppercase tracking-wide opacity-70">Balance impact</p>
+                  <p className="mt-1 text-sm font-bold tabular-nums">
+                    {avail} → {Math.max(0, avail - days)} left
+                  </p>
+                  {overBalance && <p className="mt-1 text-[11px]">Exceeds available quota by {days - avail} day(s)</p>}
+                </div>
+              )}
+              {days === 0 && (
+                <p className="rounded-xl bg-amber-50 p-2.5 text-[11px] text-amber-800">Selected date is a weekly off or holiday.</p>
+              )}
+              {overlaps.length > 0 && (
+                <div className="rounded-2xl border border-amber-200 bg-amber-50/80 p-3 text-amber-900">
+                  <p className="flex items-center gap-1.5 text-[11px] font-bold">
+                    <AlertTriangle className="size-3.5 shrink-0" /> Team overlap
+                  </p>
+                  <p className="mt-1 text-[11px]">Also away: {overlaps.join(", ")}</p>
+                </div>
+              )}
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 border-t border-stone-200/60 bg-white/60 p-3">
+            <button type="button" className="btn-ghost py-1.5 text-xs" onClick={onClose}>Cancel</button>
+            <button className="btn-primary py-1.5 text-xs" disabled={save.isPending || days === 0 || !!timeErr || !!dateErr}>{save.isPending && <Spinner className="size-3.5 text-white" />} {editing ? "Save" : "Send request"}</button>
+          </div>
+        </aside>
       </form>
-    </Modal>
+    </GlassModal>
   );
 }
 
@@ -493,7 +538,7 @@ export default function LeavesPage() {
   const current = tab === "mine" ? mine.data : tab === "approvals" ? pending.data : team.data;
 
   return (
-    <div className="animate-fade-in space-y-6">
+    <PeopleStage className="animate-fade-in space-y-6">
       <PageHeader
         title="Leave"
         subtitle="Leave, work from home and permissions. Track your balance and approvals."
@@ -503,7 +548,7 @@ export default function LeavesPage() {
       <Away />
       <Tabs tabs={tabs} value={tab} onChange={setTab} />
       {tab !== "approvals" && <Stats items={current} />}
-      <div className="card">
+      <div className={FLOAT_GLASS}>
         {tab === "mine" && <Filters today={today} q={mineQ} setQ={setMineQ} />}
         {tab === "team" && <Filters today={today} q={teamQ} setQ={setTeamQ} />}
         {tab === "mine" && <List items={mine.data} empty="No requests yet" render={(l) => <LeaveRow key={l.id} l={l} onOpen={() => setDetails(l)} actions={ownActions(l)} />} />}
@@ -514,6 +559,6 @@ export default function LeavesPage() {
       {applying && <ApplyModal key={applying === "new" ? "new" : applying.id} open onClose={() => setApplying(null)} editing={applying === "new" ? null : applying} />}
       <RejectModal leave={rejecting} onClose={() => { setRejecting(null); setDetails(null); }} />
       <Details leave={details} onClose={() => setDetails(null)} onReject={(l) => setRejecting(l)} onApprove={(l) => run(l.id, "decision", { approve: true }, `Approved ${l.user_name}'s request`)} />
-    </div>
+    </PeopleStage>
   );
 }

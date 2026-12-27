@@ -1,8 +1,9 @@
 /* One candidate in one job: next step, stage, interviews & scorecards, calls, notes and the timeline. Slides in from the right. */
 import { useEffect, useState } from "react";
+import { Link } from "react-router";
 import {
   ArrowRight, Ban, CalendarClock, CalendarPlus, CheckCircle2, Clock3, Download, ExternalLink, FileText, Lightbulb, Link2, Mail, MessageSquareText,
-  Pencil, Phone, PhoneCall, UserX, X,
+  Pencil, Phone, PhoneCall, UserPlus, UserX, X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Avatar, Modal } from "@/components/ui";
@@ -273,6 +274,19 @@ export function ApplicationDrawer({ id, onClose }: { id: number; onClose: () => 
               <div className="mt-4 flex flex-wrap gap-2">
                 {c.phone && <a className="btn-outline px-3 py-1.5 text-xs" href={`tel:${c.phone}`}><Phone className="size-3.5" /> {phoneDisplay(c.phone)}</a>}
                 {c.email && <a className="btn-outline px-3 py-1.5 text-xs" href={`mailto:${c.email}`}><Mail className="size-3.5" /> Email</a>}
+                {a.stage === "hired" && (
+                  <Link
+                    to={`/team?${new URLSearchParams({
+                      onboardName: c.name,
+                      ...(c.email ? { onboardEmail: c.email } : {}),
+                      ...(c.phone ? { onboardPhone: c.phone } : {}),
+                    }).toString()}`}
+                    onClick={onClose}
+                    className="btn-primary px-3 py-1.5 text-xs"
+                  >
+                    <UserPlus className="size-3.5" /> Onboard to Team
+                  </Link>
+                )}
                 {c.has_resume && <>
                   <button className="btn-outline px-3 py-1.5 text-xs" onClick={() => openResume(c.id).catch(() => toast.error("Couldn't open the resume"))}><FileText className="size-3.5" /> Resume</button>
                   <button className="btn-ghost px-2 py-1.5 text-xs" aria-label="Download resume" onClick={() => openResume(c.id, true)}><Download className="size-3.5" /></button>

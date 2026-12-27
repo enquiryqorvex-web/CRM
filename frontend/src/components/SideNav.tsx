@@ -34,7 +34,6 @@ import { BookOpenCheck,
   PhoneCall,
   Plug,
   Receipt,
-  Settings,
   SlidersHorizontal,
   Sun,
   Target,
@@ -163,7 +162,7 @@ const GROUPS: Group[] = [
     ],
   },
   {
-    key: "setup", label: "Setup", title: "Setup", blurb: "Connect Qorvex to your other tools", icon: Settings,
+    key: "setup", label: "Integrations", title: "Integrations", blurb: "Connect Qorvex to your other tools", icon: Plug,
     tone: { tile: "bg-brand-500/15 ring-brand-400/40", icon: "text-brand-300", bar: "bg-brand-400", dot: "bg-brand-500/15 text-brand-300", strip: "bg-linear-to-r from-brand-50 via-stone-100 to-paper border-stone-200", chip: "bg-brand-600 text-white", on: "text-ink-900 ring-brand-200 bg-white shadow-sm", hover: "hover:bg-white/70 hover:text-ink-900", face: "bg-linear-to-br from-brand-400 to-ink-800 text-white shadow-brand-600/50", edge: "shadow-[0_3px_0_var(--color-brand-300)]" },
     items: [
       { to: "/integrations", label: "Lead Sources", hint: "JustDial, IndiaMART, Meta & more", icon: Plug, manager: true },
