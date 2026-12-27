@@ -10,6 +10,7 @@ import { api, errorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { cn, dateTime, relTime } from "@/lib/format";
 import { rupees } from "@/lib/invoices";
+import { findUnknownTags, invalidInputCls } from "@/lib/moneyValidation";
 import {
   lateText,
   useAgreements,
@@ -300,8 +301,21 @@ function AgreementSettingsForm() {
   }, [q.data?.has_provider_signature, sigVer]);
   if (!f || !q.data) return <div className="card grid place-items-center p-10"><Spinner /></div>;
 
+  const titleErr = !f.default_title.trim() ? "Required" : null;
+  const validityErr = f.validity_months < 0 || f.validity_months > 120 || Number.isNaN(f.validity_months) ? "0–120 months" : null;
+  const linkDaysErr = f.link_days < 1 || f.link_days > 60 || Number.isNaN(f.link_days) ? "1–60 days" : null;
+  const gstRateErr = f.gst_rate < 0 || f.gst_rate > 100 || Number.isNaN(f.gst_rate) ? "0–100%" : null;
+  const advErr = f.advance_value < 0 || Number.isNaN(f.advance_value)
+    ? "Can't be negative"
+    : f.advance_type === "percent" && f.advance_value > 100
+      ? "0–100%"
+      : null;
+  const unknownTags = findUnknownTags(f.default_body, q.data.tags);
+  const hasErr = !!(titleErr || validityErr || linkDaysErr || gstRateErr || advErr);
+
   const submit = async (e: FormEvent, removeSig = false) => {
     e.preventDefault();
+    if (hasErr) return toast.error("Fix the highlighted agreement settings");
     setSaving(true);
     try {
       const out = (await api.put<AgreementSettings>("/api/agreements/settings", { ...f, provider_signature: removeSig ? "" : changingSig && sig ? sig : null })).data;
@@ -324,15 +338,18 @@ function AgreementSettingsForm() {
       <div className="grid grid-cols-2 gap-3">
         <label className="col-span-2 text-xs">
           <span className="label">Default title</span>
-          <input className="input py-2" maxLength={200} value={f.default_title} onChange={(e) => setF({ ...f, default_title: e.target.value })} />
+          <input className={cn("input py-2", invalidInputCls(!!titleErr))} maxLength={200} value={f.default_title} onChange={(e) => setF({ ...f, default_title: e.target.value })} />
+          {titleErr && <span className="mt-1 block text-[11px] text-rose-600">{titleErr}</span>}
         </label>
         <label className="text-xs">
           <span className="label">Agreement runs for (months)</span>
-          <input type="number" min={0} max={120} className="input py-2" value={f.validity_months} onChange={num("validity_months")} />
+          <input type="number" min={0} max={120} className={cn("input py-2", invalidInputCls(!!validityErr))} value={f.validity_months} onChange={num("validity_months")} />
+          {validityErr && <span className="mt-1 block text-[11px] text-rose-600">{validityErr}</span>}
         </label>
         <label className="text-xs">
           <span className="label">Signing link valid for (days)</span>
-          <input type="number" min={1} max={60} className="input py-2" value={f.link_days} onChange={num("link_days")} />
+          <input type="number" min={1} max={60} className={cn("input py-2", invalidInputCls(!!linkDaysErr))} value={f.link_days} onChange={num("link_days")} />
+          {linkDaysErr && <span className="mt-1 block text-[11px] text-rose-600">{linkDaysErr}</span>}
         </label>
         <label className="text-xs">
           <span className="label">GST</span>
@@ -342,7 +359,8 @@ function AgreementSettingsForm() {
         </label>
         <label className="text-xs">
           <span className="label">GST rate %</span>
-          <input type="number" min={0} max={100} step="any" className="input py-2" value={f.gst_rate} onChange={num("gst_rate")} />
+          <input type="number" min={0} max={100} step="any" className={cn("input py-2", invalidInputCls(!!gstRateErr))} value={f.gst_rate} onChange={num("gst_rate")} />
+          {gstRateErr && <span className="mt-1 block text-[11px] text-rose-600">{gstRateErr}</span>}
         </label>
         <label className="text-xs">
           <span className="label">Advance</span>
@@ -352,7 +370,8 @@ function AgreementSettingsForm() {
         </label>
         <label className="text-xs">
           <span className="label">{f.advance_type === "percent" ? "Advance %" : "Advance ₹"}</span>
-          <input type="number" min={0} step="any" className="input py-2" value={f.advance_value} onChange={num("advance_value")} />
+          <input type="number" min={0} step="any" className={cn("input py-2", invalidInputCls(!!advErr))} value={f.advance_value} onChange={num("advance_value")} />
+          {advErr && <span className="mt-1 block text-[11px] text-rose-600">{advErr}</span>}
         </label>
         <label className="text-xs">
           <span className="label">When the client signs</span>
@@ -386,9 +405,14 @@ function AgreementSettingsForm() {
       <label className="block text-xs">
         <span className="label">Default terms (new agreements start with this)</span>
         <textarea className="input min-h-56 font-mono text-[12.5px]" maxLength={30000} value={f.default_body} onChange={(e) => setF({ ...f, default_body: e.target.value })} />
+        {unknownTags.length > 0 && (
+          <span className="mt-1 block text-[11px] text-amber-700">
+            Unknown tag{unknownTags.length > 1 ? "s" : ""}: {unknownTags.map((t) => `{{${t}}}`).join(", ")}
+          </span>
+        )}
         <span className="mt-1 block text-[11px] text-stone-400">“# ” starts a heading, “- ” a bullet. Tags like {"{{client.name}}"} and {"{{agreement.total}}"} are filled in.</span>
       </label>
-      <div className="flex justify-end"><button className="btn-primary" disabled={saving}>{saving ? "Saving…" : "Save agreement settings"}</button></div>
+      <div className="flex justify-end"><button className="btn-primary" disabled={saving || hasErr}>{saving ? "Saving…" : "Save agreement settings"}</button></div>
     </form>
   );
 }

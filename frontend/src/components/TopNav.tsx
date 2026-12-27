@@ -85,7 +85,7 @@ export function TopNav({ right }: { right: ReactNode }) {
               const isHere = g.key === here?.key;
               return (
                 <button key={g.key} type="button" onClick={() => open(g)} title={g.blurb} aria-current={isHere ? "page" : undefined} data-here={isHere || undefined}
-                  className={cn("key3d group relative flex shrink-0 items-center gap-1.5 rounded-xl px-2.5 py-2 text-[13.5px] font-semibold min-[1400px]:gap-2 min-[1400px]:px-3",
+                  className={cn("key3d group relative flex shrink-0 items-center gap-1.5 rounded-xl px-2 py-2 text-[13px] font-semibold min-[1400px]:gap-1.5 min-[1400px]:px-2.5",
                     isHere ? "text-white" : "text-stone-300 hover:bg-white/[0.08] hover:text-white")}>
                   <span className={cn("hidden size-7 place-items-center rounded-lg min-[1360px]:grid", isHere ? cn("tile3d", g.tone.face) : "bg-white/[0.07] group-hover:bg-white/[0.12]")}>
                     <g.icon className="size-4 group-hover:animate-wiggle" />
@@ -97,10 +97,9 @@ export function TopNav({ right }: { right: ReactNode }) {
             })}
           </nav>
           <div className="flex shrink-0 items-center gap-2">
-            <button onClick={() => setPalette(true)} title="Go to any page (Ctrl+K)"
-              className="flex h-10 items-center gap-2 rounded-xl bg-white/[0.07] px-3 text-sm text-stone-300 ring-1 ring-inset ring-white/[0.08] transition hover:bg-white/[0.12] hover:text-white">
+            <button onClick={() => setPalette(true)} title="Go to any page (Ctrl+K)" aria-label="Go to any page (Ctrl+K)"
+              className="grid size-10 place-items-center rounded-xl bg-white/[0.07] text-stone-300 ring-1 ring-inset ring-white/[0.08] transition hover:bg-white/[0.12] hover:text-white">
               <Search className="size-4" />
-              <kbd className="hidden rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold min-[1400px]:inline">Ctrl K</kbd>
             </button>
             {right}
           </div>

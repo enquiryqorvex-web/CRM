@@ -10,7 +10,6 @@ import { useEmailStatus } from "@/lib/email";
 import { cn, dateShort, relTime } from "@/lib/format";
 import {
   GST_RATES,
-  GSTIN_RE,
   PAY_METHODS,
   STATUS_LABEL,
   STATUS_TONE,
@@ -33,6 +32,14 @@ import {
   type PayMethod,
 } from "@/lib/invoices";
 import { useLeads } from "@/lib/queries";
+import {
+  invalidInputCls,
+  validateEmail,
+  validateEmailList,
+  validateGstin,
+  validateHsn,
+  validatePhone,
+} from "@/lib/moneyValidation";
 
 const today = () => new Date().toLocaleDateString("en-CA");
 const addDays = (iso: string, n: number) => {
@@ -166,11 +173,38 @@ export function InvoiceEditor({
     nextNumber(type).then(setNumberHint, () => setNumberHint(""));
   }, [type, open, editing]);
 
-  const gstinState = GSTIN_RE.test(f.client_gstin.trim().toUpperCase()) ? p?.state_codes[f.client_gstin.trim().slice(0, 2)] : undefined;
+  const existingInvoices = useInvoices({});
+  const gstinCheck = validateGstin(f.client_gstin, p?.state_codes);
+  const gstinState = gstinCheck.state;
   const clientState = f.client_state || gstinState || "";
   const supply = f.supply !== "auto" ? f.supply : clientState && p?.state && clientState !== p.state ? "inter" : "intra";
   const t = useMemo(() => totals(items, supply), [items, supply]);
   const net = Math.max(0, t.total - (Number(f.tds_amount) || 0));
+
+  const trimmedNum = f.number.trim().toLowerCase();
+  const duplicateNumber = !!trimmedNum && !!existingInvoices.data?.some(
+    (inv) => inv.number.toLowerCase() === trimmedNum && inv.id !== invoice?.id,
+  );
+  const dueDateErr = f.issue_date && f.due_date && f.due_date < f.issue_date ? "Due date can't be before invoice date" : null;
+  const emailErr = validateEmail(f.client_email);
+  const phoneErr = validatePhone(f.client_phone);
+  const tdsVal = Number(f.tds_amount);
+  const tdsErr = tdsVal < 0 ? "TDS can't be negative" : tdsVal > t.total ? `TDS can't exceed ${rupees(t.total)}` : null;
+  const itemErrors = items.map((it) => ({
+    hsn: validateHsn(it.hsn),
+    qty: Number(it.quantity) <= 0 ? "> 0" : null,
+    price: Number(it.unit_price) < 0 ? "≥ 0" : null,
+    disc: Number(it.discount_pct) < 0 || Number(it.discount_pct) > 100 ? "0–100%" : null,
+  }));
+  const hasBlockingError = !!(
+    duplicateNumber ||
+    dueDateErr ||
+    gstinCheck.error ||
+    emailErr ||
+    phoneErr ||
+    tdsErr ||
+    itemErrors.some((e) => e.hsn || e.qty || e.price || e.disc)
+  );
 
   const save = useInvoiceMutation(async (body: InvoiceInput) =>
     (editing ? await api.put<InvoiceDetail>(`/api/invoices/${invoice!.id}`, body) : await api.post<InvoiceDetail>("/api/invoices", body)).data,
@@ -187,7 +221,13 @@ export function InvoiceEditor({
     if (requireLead && !pickedLead) return toast.error("Pick the lead this invoice is for");
     const clean = items.filter((i) => i.description.trim());
     if (!clean.length) return toast.error("Add at least one item");
-    if (f.client_gstin.trim() && !GSTIN_RE.test(f.client_gstin.trim().toUpperCase())) return toast.error("Client GSTIN should look like 33ABCDE1234F1Z5");
+    if (duplicateNumber) return toast.error(`Invoice number ${f.number.trim()} is already used`);
+    if (dueDateErr) return toast.error(dueDateErr);
+    if (gstinCheck.error) return toast.error(`Client GSTIN: ${gstinCheck.error}`);
+    if (emailErr) return toast.error(emailErr);
+    if (phoneErr) return toast.error(phoneErr);
+    if (tdsErr) return toast.error(tdsErr);
+    if (itemErrors.some((x) => x.hsn || x.qty || x.price || x.disc)) return toast.error("Fix the highlighted item fields");
     try {
       const out = await save.mutateAsync({
         type,
@@ -243,7 +283,8 @@ export function InvoiceEditor({
             )}
             <label className="text-xs">
               <span className="label">Number</span>
-              <input className="input py-2" value={f.number} placeholder={numberHint || "Auto"} maxLength={40} onChange={(e) => set("number", e.target.value)} />
+              <input className={cn("input py-2", invalidInputCls(duplicateNumber))} value={f.number} placeholder={numberHint || "Auto"} maxLength={40} onChange={(e) => set("number", e.target.value)} />
+              {duplicateNumber && <span className="mt-1 block text-[11px] text-rose-600">Already in use</span>}
             </label>
             <label className="text-xs">
               <span className="label">Invoice date</span>
@@ -251,7 +292,8 @@ export function InvoiceEditor({
             </label>
             <label className="text-xs">
               <span className="label">Due date</span>
-              <input type="date" className="input py-2" value={f.due_date} min={f.issue_date} onChange={(e) => set("due_date", e.target.value)} />
+              <input type="date" className={cn("input py-2", invalidInputCls(!!dueDateErr))} value={f.due_date} min={f.issue_date} onChange={(e) => set("due_date", e.target.value)} />
+              {dueDateErr && <span className="mt-1 block text-[11px] text-rose-600">{dueDateErr}</span>}
             </label>
           </div>
 
@@ -268,15 +310,20 @@ export function InvoiceEditor({
               </label>
               <label className="text-xs">
                 <span className="label">Client GSTIN</span>
-                <input className="input py-2 uppercase" maxLength={15} placeholder="Optional" value={f.client_gstin} onChange={(e) => set("client_gstin", e.target.value)} />
+                <input className={cn("input py-2 uppercase", invalidInputCls(!!gstinCheck.error))} maxLength={15} placeholder="Optional" value={f.client_gstin} onChange={(e) => set("client_gstin", e.target.value)} />
+                {gstinCheck.error && <span className="mt-1 block text-[11px] text-rose-600">{gstinCheck.error}</span>}
+                {!gstinCheck.error && gstinCheck.warning && <span className="mt-1 block text-[11px] text-amber-700">{gstinCheck.warning}</span>}
+                {!gstinCheck.error && !gstinCheck.warning && gstinCheck.state && <span className="mt-1 block text-[11px] text-emerald-700">{gstinCheck.state} · {supply === "inter" ? "IGST" : "CGST + SGST"}</span>}
               </label>
               <label className="text-xs">
                 <span className="label">Email</span>
-                <input type="email" className="input py-2" maxLength={255} value={f.client_email} onChange={(e) => set("client_email", e.target.value)} />
+                <input type="email" className={cn("input py-2", invalidInputCls(!!emailErr))} maxLength={255} value={f.client_email} onChange={(e) => set("client_email", e.target.value)} />
+                {emailErr && <span className="mt-1 block text-[11px] text-rose-600">{emailErr}</span>}
               </label>
               <label className="text-xs">
                 <span className="label">Phone</span>
-                <input className="input py-2" maxLength={30} value={f.client_phone} onChange={(e) => set("client_phone", e.target.value)} />
+                <input className={cn("input py-2", invalidInputCls(!!phoneErr))} maxLength={30} value={f.client_phone} onChange={(e) => set("client_phone", e.target.value)} />
+                {phoneErr && <span className="mt-1 block text-[11px] text-rose-600">{phoneErr}</span>}
               </label>
               <label className="text-xs">
                 <span className="label">State (place of supply)</span>
@@ -317,13 +364,23 @@ export function InvoiceEditor({
               <tbody className="divide-y divide-stone-100">
                 {items.map((it, i) => {
                   const m = lineMath(it);
+                  const ie = itemErrors[i];
                   return (
                     <tr key={i}>
                       <td className="px-2 py-1.5"><input className="input py-1.5" placeholder="What are you billing for?" maxLength={500} value={it.description} onChange={(e) => setItem(i, { description: e.target.value })} /></td>
-                      <td className="px-1 py-1.5"><input className="input py-1.5" maxLength={20} value={it.hsn ?? ""} onChange={(e) => setItem(i, { hsn: e.target.value })} /></td>
-                      <td className="px-1 py-1.5"><input type="number" step="any" min="0.001" className="input py-1.5 text-right" value={it.quantity} onChange={(e) => setItem(i, { quantity: e.target.value as unknown as number })} /></td>
-                      <td className="px-1 py-1.5"><input type="number" step="0.01" min="0" className="input py-1.5 text-right" value={it.unit_price} onChange={(e) => setItem(i, { unit_price: e.target.value as unknown as number })} /></td>
-                      <td className="px-1 py-1.5"><input type="number" step="any" min="0" max="100" className="input py-1.5 text-right" value={it.discount_pct} onChange={(e) => setItem(i, { discount_pct: e.target.value as unknown as number })} /></td>
+                      <td className="px-1 py-1.5">
+                        <input className={cn("input py-1.5", invalidInputCls(!!ie.hsn))} maxLength={20} value={it.hsn ?? ""} onChange={(e) => setItem(i, { hsn: e.target.value })} title={ie.hsn ?? undefined} />
+                        {ie.hsn && <span className="mt-0.5 block text-[10px] text-rose-600">{ie.hsn}</span>}
+                      </td>
+                      <td className="px-1 py-1.5">
+                        <input type="number" step="any" min="0.001" className={cn("input py-1.5 text-right", invalidInputCls(!!ie.qty))} value={it.quantity} onChange={(e) => setItem(i, { quantity: e.target.value as unknown as number })} />
+                      </td>
+                      <td className="px-1 py-1.5">
+                        <input type="number" step="0.01" min="0" className={cn("input py-1.5 text-right", invalidInputCls(!!ie.price))} value={it.unit_price} onChange={(e) => setItem(i, { unit_price: e.target.value as unknown as number })} />
+                      </td>
+                      <td className="px-1 py-1.5">
+                        <input type="number" step="any" min="0" max="100" className={cn("input py-1.5 text-right", invalidInputCls(!!ie.disc))} value={it.discount_pct} onChange={(e) => setItem(i, { discount_pct: e.target.value as unknown as number })} />
+                      </td>
                       <td className="px-1 py-1.5">
                         <select className="input py-1.5 text-right" value={Number(it.tax_rate)} onChange={(e) => setItem(i, { tax_rate: Number(e.target.value) })}>
                           {[...new Set([...GST_RATES, Number(it.tax_rate)])].sort((a, b) => a - b).map((r) => <option key={r} value={r}>{r}%</option>)}
@@ -375,15 +432,16 @@ export function InvoiceEditor({
               <div className="border-t border-stone-200 pt-1.5"><Row label={<b>Total</b>}><b>{rupees(t.total)}</b></Row></div>
               <div className="flex items-center justify-between gap-3">
                 <dt className="text-xs text-stone-500">TDS deducted by client</dt>
-                <input type="number" step="0.01" min="0" className="input w-28 py-1 text-right text-sm" value={f.tds_amount} onChange={(e) => set("tds_amount", e.target.value as unknown as number)} />
+                <input type="number" step="0.01" min="0" className={cn("input w-28 py-1 text-right text-sm", invalidInputCls(!!tdsErr))} value={f.tds_amount} onChange={(e) => set("tds_amount", e.target.value as unknown as number)} />
               </div>
-              {Number(f.tds_amount) > 0 && <Row label={<b>Client pays</b>}><b>{rupees(net)}</b></Row>}
+              {tdsErr && <p className="text-right text-[11px] text-rose-600">{tdsErr}</p>}
+              {Number(f.tds_amount) > 0 && !tdsErr && <Row label={<b>Client pays</b>}><b>{rupees(net)}</b></Row>}
             </dl>
           </div>
 
           <div className="flex justify-end gap-2 border-t border-stone-100 pt-4">
             <button type="button" className="btn-outline" onClick={onClose}>Cancel</button>
-            <button className="btn-primary" disabled={save.isPending}>{save.isPending ? "Saving…" : editing ? "Save changes" : "Create invoice"}</button>
+            <button className="btn-primary" disabled={save.isPending || hasBlockingError}>{save.isPending ? "Saving…" : editing ? "Save changes" : "Create invoice"}</button>
           </div>
         </form>
       )}
@@ -410,11 +468,22 @@ function PaymentModal({ inv, kind, onClose }: { inv: InvoiceDetail; kind: "recei
   const [paidOn, setPaidOn] = useState(today());
   const [note, setNote] = useState("");
   const [receipt, setReceipt] = useState(false);
+  const maxAmt = kind === "received" ? inv.balance : inv.paid;
+  const numAmt = Number(amount);
+  const amtErr = !amount.trim() || Number.isNaN(numAmt) || numAmt <= 0
+    ? "Enter an amount > 0"
+    : numAmt > maxAmt
+      ? `Can't exceed ${rupees(maxAmt)}`
+      : null;
+  const dateErr = paidOn && paidOn > today() ? "Date can't be in the future" : null;
+  const remaining = kind === "received" ? Math.max(0, inv.balance - (Number.isFinite(numAmt) && numAmt > 0 ? numAmt : 0)) : null;
   const add = useInvoiceMutation(async () =>
     (await api.post<InvoiceDetail>(`/api/invoices/${inv.id}/payments`, { kind, amount: Number(amount), method, reference: reference || null, paid_on: paidOn, note: note || null, send_receipt: receipt })).data,
   );
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (amtErr) return toast.error(amtErr);
+    if (dateErr) return toast.error(dateErr);
     try {
       const out = await add.mutateAsync(undefined);
       if (out.warning) toast.warning(out.warning);
@@ -430,12 +499,21 @@ function PaymentModal({ inv, kind, onClose }: { inv: InvoiceDetail; kind: "recei
         <div className="grid grid-cols-2 gap-3">
           <label className="text-xs">
             <span className="label">Amount (₹)</span>
-            <input type="number" step="0.01" min="0.01" max={kind === "received" ? inv.balance : inv.paid} required autoFocus className="input py-2" value={amount} onChange={(e) => setAmount(e.target.value)} />
-            <span className="mt-1 block text-[11px] text-stone-400">{kind === "received" ? `Balance due ${rupees(inv.balance)}` : `Paid so far ${rupees(inv.paid)}`}</span>
+            <input type="number" step="0.01" min="0.01" max={maxAmt} required autoFocus className={cn("input py-2", invalidInputCls(!!amtErr))} value={amount} onChange={(e) => setAmount(e.target.value)} />
+            {amtErr ? (
+              <span className="mt-1 block text-[11px] text-rose-600">{amtErr}</span>
+            ) : (
+              <span className="mt-1 block text-[11px] text-stone-400">
+                {kind === "received"
+                  ? remaining === 0 ? "Marks invoice paid in full" : `${rupees(remaining!)} left after this`
+                  : `Paid so far ${rupees(inv.paid)}`}
+              </span>
+            )}
           </label>
           <label className="text-xs">
             <span className="label">Date</span>
-            <input type="date" className="input py-2" value={paidOn} max={today()} onChange={(e) => setPaidOn(e.target.value)} />
+            <input type="date" className={cn("input py-2", invalidInputCls(!!dateErr))} value={paidOn} max={today()} onChange={(e) => setPaidOn(e.target.value)} />
+            {dateErr && <span className="mt-1 block text-[11px] text-rose-600">{dateErr}</span>}
           </label>
           <label className="text-xs">
             <span className="label">Method</span>
@@ -460,7 +538,7 @@ function PaymentModal({ inv, kind, onClose }: { inv: InvoiceDetail; kind: "recei
         )}
         <div className="flex justify-end gap-2">
           <button type="button" className="btn-outline" onClick={onClose}>Cancel</button>
-          <button className="btn-primary" disabled={add.isPending}>{add.isPending ? "Saving…" : "Save"}</button>
+          <button className="btn-primary" disabled={add.isPending || !!amtErr || !!dateErr}>{add.isPending ? "Saving…" : "Save"}</button>
         </div>
       </form>
     </Modal>
@@ -470,9 +548,13 @@ function PaymentModal({ inv, kind, onClose }: { inv: InvoiceDetail; kind: "recei
 function SendModal({ inv, onClose }: { inv: InvoiceDetail; onClose: () => void }) {
   const [to, setTo] = useState(inv.sent_to ?? inv.client_email ?? "");
   const [cc, setCc] = useState("");
+  const toErr = validateEmailList(to, true);
+  const ccErr = validateEmailList(cc, false);
   const send = useInvoiceMutation(async () => (await api.post<InvoiceDetail>(`/api/invoices/${inv.id}/send`, { to, cc: cc || null })).data);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (toErr) return toast.error(toErr);
+    if (ccErr) return toast.error(ccErr);
     try {
       await send.mutateAsync(undefined);
       toast.success(`${inv.number} emailed to ${to}`);
@@ -486,18 +568,20 @@ function SendModal({ inv, onClose }: { inv: InvoiceDetail; onClose: () => void }
       <form onSubmit={submit} className="space-y-4">
         <label className="block text-xs">
           <span className="label">To</span>
-          <input className="input py-2" required value={to} onChange={(e) => setTo(e.target.value)} placeholder="client@example.com" />
+          <input className={cn("input py-2", invalidInputCls(!!toErr && to.length > 0))} required value={to} onChange={(e) => setTo(e.target.value)} placeholder="client@example.com" />
+          {to.length > 0 && toErr && <span className="mt-1 block text-[11px] text-rose-600">{toErr}</span>}
         </label>
         <label className="block text-xs">
           <span className="label">Cc</span>
-          <input className="input py-2" value={cc} onChange={(e) => setCc(e.target.value)} placeholder="Optional, comma separated" />
+          <input className={cn("input py-2", invalidInputCls(!!ccErr))} value={cc} onChange={(e) => setCc(e.target.value)} placeholder="Optional, comma separated" />
+          {ccErr && <span className="mt-1 block text-[11px] text-rose-600">{ccErr}</span>}
         </label>
         <p className="rounded-xl bg-stone-50 px-4 py-3 text-xs text-stone-600">
           Uses your <Link to="/email" className="font-semibold text-brand-700 hover:underline">“Send invoice”</Link> email template. The PDF ({inv.number}.pdf) is attached.
         </p>
         <div className="flex justify-end gap-2">
           <button type="button" className="btn-outline" onClick={onClose}>Cancel</button>
-          <button className="btn-primary" disabled={send.isPending}><Send className="size-4" /> {send.isPending ? "Sending…" : "Send"}</button>
+          <button className="btn-primary" disabled={send.isPending || !!toErr || !!ccErr}><Send className="size-4" /> {send.isPending ? "Sending…" : "Send"}</button>
         </div>
       </form>
     </Modal>

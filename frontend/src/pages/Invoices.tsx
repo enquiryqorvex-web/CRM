@@ -7,7 +7,18 @@ import { InvoiceEditor, InvoicePanel, InvoiceRow } from "@/components/invoices";
 import { EmptyState, PageHeader, Spinner, StatTile } from "@/components/ui";
 import { api, errorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { GSTIN_RE, rupees, useBillingProfile, useInvoiceSummary, useInvoices, type BillingProfile, type InvoiceFilter, type InvoiceType } from "@/lib/invoices";
+import { cn } from "@/lib/format";
+import { rupees, useBillingProfile, useInvoiceSummary, useInvoices, type BillingProfile, type InvoiceFilter, type InvoiceType } from "@/lib/invoices";
+import {
+  invalidInputCls,
+  validateEmail,
+  validateGstin,
+  validateIfsc,
+  validatePan,
+  validatePhone,
+  validatePincode,
+  validateUpi,
+} from "@/lib/moneyValidation";
 import { useQueryClient } from "@tanstack/react-query";
 
 type Tab = "invoices" | "billing";
@@ -136,11 +147,30 @@ function BillingSettings() {
   const p = profile.data;
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((s) => s && { ...s, [k]: v });
   const setBank = (k: keyof Form["bank"], v: string) => setF((s) => s && { ...s, bank: { ...s.bank, [k]: v } });
-  const gstinState = f.gstin && GSTIN_RE.test(f.gstin.toUpperCase()) ? p.state_codes[f.gstin.slice(0, 2)] : undefined;
+  const gstinCheck = validateGstin(f.gstin, p.state_codes);
+  const gstinState = gstinCheck.state;
+  const panErr = validatePan(f.pan, f.gstin);
+  const pinErr = validatePincode(f.pincode);
+  const phoneErr = validatePhone(f.phone);
+  const emailErr = validateEmail(f.email);
+  const ifscErr = validateIfsc(f.bank.ifsc);
+  const upiErr = validateUpi(f.bank.upi);
+  const taxPrefixErr = !f.tax_prefix.trim() ? "Required" : null;
+  const proformaPrefixErr = !f.proforma_prefix.trim() ? "Required" : null;
+  const rateErr = f.default_tax_rate < 0 || f.default_tax_rate > 100 || Number.isNaN(f.default_tax_rate) ? "0–100%" : null;
+  const dueDaysErr = f.default_due_days < 0 || f.default_due_days > 365 || Number.isNaN(f.default_due_days) ? "0–365 days" : null;
+  const hasErr = !!(gstinCheck.error || panErr || pinErr || phoneErr || emailErr || ifscErr || upiErr || taxPrefixErr || proformaPrefixErr || rateErr || dueDaysErr);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (f.gstin && !GSTIN_RE.test(f.gstin.trim().toUpperCase())) return toast.error("GSTIN should look like 33ABCDE1234F1Z5");
+    if (gstinCheck.error) return toast.error(`GSTIN: ${gstinCheck.error}`);
+    if (panErr) return toast.error(panErr);
+    if (pinErr) return toast.error(pinErr);
+    if (phoneErr) return toast.error(phoneErr);
+    if (emailErr) return toast.error(emailErr);
+    if (ifscErr) return toast.error(ifscErr);
+    if (upiErr) return toast.error(upiErr);
+    if (taxPrefixErr || proformaPrefixErr || rateErr || dueDaysErr) return toast.error("Fix the highlighted defaults");
     setSaving(true);
     try {
       const out = (await api.put<BillingProfile>("/api/billing/profile", { ...f, gstin: f.gstin?.trim().toUpperCase() || null, state: f.state || gstinState || null })).data;
@@ -155,10 +185,16 @@ function BillingSettings() {
     }
   };
 
-  const text = (k: keyof Form, label: string, props: React.InputHTMLAttributes<HTMLInputElement> = {}) => (
+  const text = (k: keyof Form, label: string, props: React.InputHTMLAttributes<HTMLInputElement> = {}, err?: string | null) => (
     <label className="text-xs">
       <span className="label">{label}</span>
-      <input className="input py-2" value={(f[k] as string | null) ?? ""} onChange={(e) => set(k, e.target.value as never)} {...props} />
+      <input
+        {...props}
+        className={cn(props.className ?? "input py-2", invalidInputCls(!!err))}
+        value={(f[k] as string | null) ?? ""}
+        onChange={(e) => set(k, e.target.value as never)}
+      />
+      {err && <span className="mt-1 block text-[11px] text-rose-600">{err}</span>}
     </label>
   );
 
@@ -170,9 +206,12 @@ function BillingSettings() {
         <div className="grid grid-cols-2 gap-3">
           <label className="text-xs">
             <span className="label">GSTIN</span>
-            <input className="input py-2 uppercase" maxLength={15} value={f.gstin ?? ""} onChange={(e) => set("gstin", e.target.value)} placeholder="33ABCDE1234F1Z5" />
+            <input className={cn("input py-2 uppercase", invalidInputCls(!!gstinCheck.error))} maxLength={15} value={f.gstin ?? ""} onChange={(e) => set("gstin", e.target.value)} placeholder="33ABCDE1234F1Z5" />
+            {gstinCheck.error && <span className="mt-1 block text-[11px] text-rose-600">{gstinCheck.error}</span>}
+            {!gstinCheck.error && gstinCheck.warning && <span className="mt-1 block text-[11px] text-amber-700">{gstinCheck.warning}</span>}
+            {!gstinCheck.error && !gstinCheck.warning && gstinCheck.state && <span className="mt-1 block text-[11px] text-emerald-700">{gstinCheck.state}</span>}
           </label>
-          {text("pan", "PAN", { maxLength: 10, className: "input py-2 uppercase" })}
+          {text("pan", "PAN", { maxLength: 10, className: "input py-2 uppercase", placeholder: gstinCheck.pan || "ABCDE1234F" }, panErr)}
         </div>
         {text("address", "Address", { maxLength: 500 })}
         <div className="grid grid-cols-2 gap-3">
@@ -184,9 +223,9 @@ function BillingSettings() {
             </select>
             <span className="mt-1 block text-[11px] text-stone-400">Same state as the client → CGST + SGST, else IGST.</span>
           </label>
-          {text("pincode", "PIN code", { maxLength: 10 })}
-          {text("phone", "Phone", { maxLength: 30 })}
-          {text("email", "Billing email", { maxLength: 200, type: "email" })}
+          {text("pincode", "PIN code", { maxLength: 10 }, pinErr)}
+          {text("phone", "Phone", { maxLength: 30 }, phoneErr)}
+          {text("email", "Billing email", { maxLength: 200, type: "email" }, emailErr)}
         </div>
       </section>
 
@@ -195,17 +234,18 @@ function BillingSettings() {
         <div className="grid grid-cols-2 gap-3">
           {(
             [
-              ["account_name", "Account name"],
-              ["account_no", "Account number"],
-              ["ifsc", "IFSC"],
-              ["bank_name", "Bank"],
-              ["branch", "Branch"],
-              ["upi", "UPI ID"],
-            ] as [keyof Form["bank"], string][]
-          ).map(([k, label]) => (
+              ["account_name", "Account name", null],
+              ["account_no", "Account number", null],
+              ["ifsc", "IFSC", ifscErr],
+              ["bank_name", "Bank", null],
+              ["branch", "Branch", null],
+              ["upi", "UPI ID", upiErr],
+            ] as [keyof Form["bank"], string, string | null][]
+          ).map(([k, label, err]) => (
             <label key={k} className="text-xs">
               <span className="label">{label}</span>
-              <input className="input py-2" maxLength={120} value={f.bank[k] ?? ""} onChange={(e) => setBank(k, e.target.value)} />
+              <input className={cn("input py-2", k === "ifsc" && "uppercase", invalidInputCls(!!err))} maxLength={120} value={f.bank[k] ?? ""} onChange={(e) => setBank(k, e.target.value)} />
+              {err && <span className="mt-1 block text-[11px] text-rose-600">{err}</span>}
             </label>
           ))}
         </div>
@@ -214,15 +254,17 @@ function BillingSettings() {
       <section className="card space-y-3 p-5 lg:col-span-2">
         <h3 className="text-sm font-bold text-stone-900">Defaults for new invoices</h3>
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-          {text("tax_prefix", "Tax invoice prefix", { maxLength: 15, required: true })}
-          {text("proforma_prefix", "Proforma prefix", { maxLength: 15, required: true })}
+          {text("tax_prefix", "Tax invoice prefix", { maxLength: 15, required: true }, taxPrefixErr)}
+          {text("proforma_prefix", "Proforma prefix", { maxLength: 15, required: true }, proformaPrefixErr)}
           <label className="text-xs">
             <span className="label">GST rate %</span>
-            <input type="number" min={0} max={100} step="any" className="input py-2" value={f.default_tax_rate} onChange={(e) => set("default_tax_rate", Number(e.target.value))} />
+            <input type="number" min={0} max={100} step="any" className={cn("input py-2", invalidInputCls(!!rateErr))} value={f.default_tax_rate} onChange={(e) => set("default_tax_rate", Number(e.target.value))} />
+            {rateErr && <span className="mt-1 block text-[11px] text-rose-600">{rateErr}</span>}
           </label>
           <label className="text-xs">
             <span className="label">Payment due in (days)</span>
-            <input type="number" min={0} max={365} className="input py-2" value={f.default_due_days} onChange={(e) => set("default_due_days", Number(e.target.value))} />
+            <input type="number" min={0} max={365} className={cn("input py-2", invalidInputCls(!!dueDaysErr))} value={f.default_due_days} onChange={(e) => set("default_due_days", Number(e.target.value))} />
+            {dueDaysErr && <span className="mt-1 block text-[11px] text-rose-600">{dueDaysErr}</span>}
           </label>
         </div>
         <div className="grid gap-3 md:grid-cols-2">
@@ -236,7 +278,7 @@ function BillingSettings() {
           </label>
         </div>
         <div className="flex justify-end">
-          <button className="btn-primary" disabled={saving}>{saving ? "Saving…" : "Save billing details"}</button>
+          <button className="btn-primary" disabled={saving || hasErr}>{saving ? "Saving…" : "Save billing details"}</button>
         </div>
       </section>
     </form>

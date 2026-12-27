@@ -9,7 +9,15 @@ import { Modal, Spinner } from "@/components/ui";
 import { api, errorMessage, type Lead } from "@/lib/api";
 import { useEmailStatus } from "@/lib/email";
 import { cn, dateTime, relTime } from "@/lib/format";
-import { GST_RATES, GSTIN_RE, rupees } from "@/lib/invoices";
+import { GST_RATES, rupees } from "@/lib/invoices";
+import {
+  findUnknownTags,
+  invalidInputCls,
+  validateEmail,
+  validateEmailList,
+  validateGstin,
+  validatePhone,
+} from "@/lib/moneyValidation";
 import {
   AGREEMENT_STATUS,
   agreementMath,
@@ -96,6 +104,23 @@ export function AgreementEditor({
 
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }));
   const m = useMemo(() => (money ? agreementMath(services, money.gst_mode, money.gst_rate, money.advance_type, money.advance_value) : null), [services, money]);
+  const gstinCheck = validateGstin(f.client_gstin);
+  const emailErr = validateEmail(f.client_email);
+  const phoneErr = validatePhone(f.client_phone);
+  const dateErr = f.effective_date && f.expiry_date && f.expiry_date < f.effective_date ? "End date can't be before start date" : null;
+  const advVal = money ? Number(money.advance_value) : 0;
+  const advErr = !money
+    ? null
+    : advVal < 0 || Number.isNaN(advVal)
+      ? "Can't be negative"
+      : money.advance_type === "percent" && advVal > 100
+        ? "Can't exceed 100%"
+        : money.advance_type === "fixed" && m && advVal > m.total
+          ? `Can't exceed ${rupees(m.total)}`
+          : null;
+  const svcAmountErrs = services.map((x) => (Number(x.amount) < 0 || Number.isNaN(Number(x.amount)) ? "≥ 0" : null));
+  const unknownTags = useMemo(() => (s && body !== null ? findUnknownTags(body, s.tags) : []), [s, body]);
+  const hasBlockingError = !!(gstinCheck.error || emailErr || phoneErr || dateErr || advErr || svcAmountErrs.some(Boolean));
   const save = useAgreementMutation(async (input: AgreementInput) =>
     (editing ? await api.put<AgreementDetail>(`/api/agreements/${agreement!.id}`, input) : await api.post<AgreementDetail>("/api/agreements", input)).data,
   );
@@ -111,8 +136,12 @@ export function AgreementEditor({
     if (requireLead && !pickedLead) return toast.error("Pick the lead this agreement is for");
     const clean = services.filter((x) => x.description.trim());
     if (!clean.length) return toast.error("Add at least one service");
-    if (f.client_gstin.trim() && !GSTIN_RE.test(f.client_gstin.trim().toUpperCase())) return toast.error("GSTIN should look like 33ABCDE1234F1Z5");
-    if (money.advance_type === "percent" && money.advance_value > 100) return toast.error("Advance can't be more than 100%");
+    if (gstinCheck.error) return toast.error(`GSTIN: ${gstinCheck.error}`);
+    if (emailErr) return toast.error(emailErr);
+    if (phoneErr) return toast.error(phoneErr);
+    if (dateErr) return toast.error(dateErr);
+    if (advErr) return toast.error(`Advance: ${advErr}`);
+    if (svcAmountErrs.some(Boolean)) return toast.error("Service amounts can't be negative");
     try {
       const out = await save.mutateAsync({
         lead_id: pickedLead?.id ?? null,
@@ -172,11 +201,13 @@ export function AgreementEditor({
                 </label>
                 <label className="text-xs">
                   <span className="label">Client email (gets the link)</span>
-                  <input type="email" className="input py-2" maxLength={255} value={f.client_email} onChange={(e) => set("client_email", e.target.value)} />
+                  <input type="email" className={cn("input py-2", invalidInputCls(!!emailErr))} maxLength={255} value={f.client_email} onChange={(e) => set("client_email", e.target.value)} />
+                  {emailErr && <span className="mt-1 block text-[11px] text-rose-600">{emailErr}</span>}
                 </label>
                 <label className="text-xs">
                   <span className="label">Phone</span>
-                  <input className="input py-2" maxLength={30} value={f.client_phone} onChange={(e) => set("client_phone", e.target.value)} />
+                  <input className={cn("input py-2", invalidInputCls(!!phoneErr))} maxLength={30} value={f.client_phone} onChange={(e) => set("client_phone", e.target.value)} />
+                  {phoneErr && <span className="mt-1 block text-[11px] text-rose-600">{phoneErr}</span>}
                 </label>
                 <label className="text-xs md:col-span-2">
                   <span className="label">Address</span>
@@ -184,7 +215,9 @@ export function AgreementEditor({
                 </label>
                 <label className="text-xs">
                   <span className="label">GSTIN</span>
-                  <input className="input py-2 uppercase" maxLength={15} placeholder="Optional" value={f.client_gstin} onChange={(e) => set("client_gstin", e.target.value)} />
+                  <input className={cn("input py-2 uppercase", invalidInputCls(!!gstinCheck.error))} maxLength={15} placeholder="Optional" value={f.client_gstin} onChange={(e) => set("client_gstin", e.target.value)} />
+                  {gstinCheck.error && <span className="mt-1 block text-[11px] text-rose-600">{gstinCheck.error}</span>}
+                  {!gstinCheck.error && gstinCheck.warning && <span className="mt-1 block text-[11px] text-amber-700">{gstinCheck.warning}</span>}
                 </label>
               </div>
 
@@ -197,7 +230,7 @@ export function AgreementEditor({
                     <div key={i} className="flex gap-2">
                       <input className="input flex-1 py-1.5" placeholder="e.g. Website design & development" maxLength={500} value={x.description}
                         onChange={(e) => setServices((a) => a.map((y, j) => (j === i ? { ...y, description: e.target.value } : y)))} />
-                      <input type="number" min={0} step="0.01" className="input w-36 py-1.5 text-right" value={x.amount}
+                      <input type="number" min={0} step="0.01" className={cn("input w-36 py-1.5 text-right", invalidInputCls(!!svcAmountErrs[i]))} value={x.amount}
                         onChange={(e) => setServices((a) => a.map((y, j) => (j === i ? { ...y, amount: e.target.value as unknown as number } : y)))} />
                       <button type="button" disabled={services.length === 1} className="rounded p-1 text-stone-400 hover:text-rose-600 disabled:opacity-30" aria-label="Remove service"
                         onClick={() => setServices((a) => a.filter((_, j) => j !== i))}><Trash2 className="size-4" /></button>
@@ -234,8 +267,9 @@ export function AgreementEditor({
                   </label>
                   <label className="text-xs">
                     <span className="label">{money.advance_type === "percent" ? "Advance %" : "Advance ₹"}</span>
-                    <input type="number" min={0} max={money.advance_type === "percent" ? 100 : undefined} step="any" className="input py-2" value={money.advance_value}
+                    <input type="number" min={0} max={money.advance_type === "percent" ? 100 : undefined} step="any" className={cn("input py-2", invalidInputCls(!!advErr))} value={money.advance_value}
                       onChange={(e) => setMoney({ ...money, advance_value: e.target.value as unknown as number })} />
+                    {advErr && <span className="mt-1 block text-[11px] text-rose-600">{advErr}</span>}
                   </label>
                   <label className="text-xs">
                     <span className="label">Starts</span>
@@ -244,8 +278,12 @@ export function AgreementEditor({
                   </label>
                   <label className="text-xs">
                     <span className="label">Ends</span>
-                    <input type="date" className="input py-2" value={f.expiry_date} min={f.effective_date || undefined} onChange={(e) => set("expiry_date", e.target.value)} />
-                    {!f.expiry_date && <span className="mt-1 block text-[11px] text-stone-400">{s.validity_months ? `${s.validity_months} months, if left empty` : "No end date"}</span>}
+                    <input type="date" className={cn("input py-2", invalidInputCls(!!dateErr))} value={f.expiry_date} min={f.effective_date || undefined} onChange={(e) => set("expiry_date", e.target.value)} />
+                    {dateErr ? (
+                      <span className="mt-1 block text-[11px] text-rose-600">{dateErr}</span>
+                    ) : (
+                      !f.expiry_date && <span className="mt-1 block text-[11px] text-stone-400">{s.validity_months ? `${s.validity_months} months, if left empty` : "No end date"}</span>
+                    )}
                   </label>
                 </div>
                 {m && (
@@ -271,6 +309,11 @@ export function AgreementEditor({
                 ))}
               </div>
               <textarea className="input min-h-[360px] font-mono text-[13px] leading-relaxed" maxLength={30000} value={body} onChange={(e) => setBody(e.target.value)} />
+              {unknownTags.length > 0 && (
+                <p className="text-[11px] text-amber-700">
+                  Unknown tag{unknownTags.length > 1 ? "s" : ""}: {unknownTags.map((t) => `{{${t}}}`).join(", ")} — click a tag above to insert valid ones.
+                </p>
+              )}
               <button type="button" className="text-xs font-semibold text-stone-500 hover:text-brand-700" onClick={() => confirm("Replace the text with your company's default terms?") && setBody(s.default_body)}>
                 Reset to company default
               </button>
@@ -279,7 +322,7 @@ export function AgreementEditor({
 
           <div className="flex justify-end gap-2 border-t border-stone-100 pt-4">
             <button type="button" className="btn-outline" onClick={onClose}>Cancel</button>
-            <button className="btn-primary" disabled={save.isPending}>{save.isPending ? "Saving…" : editing ? "Save changes" : "Create agreement"}</button>
+            <button className="btn-primary" disabled={save.isPending || hasBlockingError}>{save.isPending ? "Saving…" : editing ? "Save changes" : "Create agreement"}</button>
           </div>
         </form>
       )}
@@ -302,8 +345,10 @@ function SendModal({ a, onClose }: { a: AgreementDetail; onClose: () => void }) 
   const email = useEmailStatus();
   const [to, setTo] = useState(a.sent_to ?? a.client_email ?? "");
   const [link, setLink] = useState<string | null>(null);
+  const toErr = validateEmailList(to, true);
   const send = useAgreementMutation(async (input: { email: boolean; to?: string }) => (await api.post<AgreementDetail>(`/api/agreements/${a.id}/send`, input)).data);
   const go = async (withEmail: boolean) => {
+    if (withEmail && toErr) return toast.error(toErr);
     try {
       const out = await send.mutateAsync(withEmail ? { email: true, to } : { email: false });
       const url = out.sign_token ? signLink(out.sign_token) : out.sign_url!;
@@ -336,8 +381,12 @@ function SendModal({ a, onClose }: { a: AgreementDetail; onClose: () => void }) 
             {email.data?.configured ? (
               <label className="block text-xs">
                 <span className="label">Email the link to</span>
-                <input type="email" className="input py-2" value={to} onChange={(e) => setTo(e.target.value)} placeholder="client@example.com" />
-                <span className="mt-1 block text-[11px] text-stone-400">Uses your “Agreement: please sign” email template, with the PDF attached.</span>
+                <input type="email" className={cn("input py-2", invalidInputCls(!!toErr && to.length > 0))} value={to} onChange={(e) => setTo(e.target.value)} placeholder="client@example.com" />
+                {to.length > 0 && toErr ? (
+                  <span className="mt-1 block text-[11px] text-rose-600">{toErr}</span>
+                ) : (
+                  <span className="mt-1 block text-[11px] text-stone-400">Uses your “Agreement: please sign” email template, with the PDF attached.</span>
+                )}
               </label>
             ) : (
               <p className="rounded-xl bg-stone-50 px-4 py-3 text-xs text-stone-600">
@@ -346,7 +395,7 @@ function SendModal({ a, onClose }: { a: AgreementDetail; onClose: () => void }) 
             )}
             <div className="flex flex-wrap justify-end gap-2">
               <button className="btn-outline" disabled={send.isPending} onClick={() => go(false)}><Link2 className="size-4" /> Just copy link</button>
-              {email.data?.configured && <button className="btn-primary" disabled={send.isPending || !to.trim()} onClick={() => go(true)}><Send className="size-4" /> {send.isPending ? "Sending…" : "Email link"}</button>}
+              {email.data?.configured && <button className="btn-primary" disabled={send.isPending || !!toErr} onClick={() => go(true)}><Send className="size-4" /> {send.isPending ? "Sending…" : "Email link"}</button>}
             </div>
           </>
         )}
