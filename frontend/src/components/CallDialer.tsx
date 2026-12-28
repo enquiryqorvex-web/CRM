@@ -28,17 +28,17 @@ function mmss(s: number) {
 
 /** "Call" button for the lead header. With telephony: the CRM dialer. Without: a speaker call (the rep dials on their own
     phone, puts it on speaker, and the laptop mic records and coaches). Hidden when the lead has no number. */
-export function CallButton({ lead, className }: { lead: Lead; className?: string }) {
+export function CallButton({ lead, className, onLogged }: { lead: Lead; className?: string; onLogged?: () => void }) {
   const status = useTelephonyStatus();
   const [open, setOpen] = useState(false);
   if (!lead.phone || status.isLoading) return null;
   if (!status.data?.enabled) {
     return (
       <>
-        <button className={cn("btn-primary", className)} onClick={() => setOpen(true)} disabled={open} title="Call on your phone's speaker; the CRM records and coaches">
+        <button className={cn("btn-primary", className)} onClick={() => setOpen(true)} disabled={open} title="Call on your phone's speaker; the AI coach listens live">
           <Phone className="size-4" /> Call
         </button>
-        {open && <SpeakerCall lead={lead} onClose={() => setOpen(false)} />}
+        {open && <SpeakerCall lead={lead} onClose={() => setOpen(false)} onLogged={onLogged} />}
       </>
     );
   }
@@ -53,12 +53,14 @@ export function CallButton({ lead, className }: { lead: Lead; className?: string
 }
 
 /* ------------------------------------------------------------------ speaker call (no telephony) */
-function SpeakerCall({ lead, onClose }: { lead: Lead; onClose: () => void }) {
+function SpeakerCall({ lead, onClose, onLogged }: { lead: Lead; onClose: () => void; onLogged?: () => void }) {
   const [step, setStep] = useState<"dial" | "talk" | "log">("dial");
   const [startedAt, setStartedAt] = useState<number | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const [endedAt, setEndedAt] = useState<number | null>(null);
   const [skipped, setSkipped] = useState(false); // didn't connect: no coach, just log it
+  const [lang, setLang] = useState<Lang>("tanglish");
+  const [consent, setConsent] = useState(false);
 
   useEffect(() => {
     if (!startedAt || endedAt) return;
@@ -67,10 +69,10 @@ function SpeakerCall({ lead, onClose }: { lead: Lead; onClose: () => void }) {
   }, [startedAt, endedAt]);
 
   const close = () => {
-    if (step === "talk" && !confirm("Close the call screen? Anything not saved from the live coach is lost.")) return;
+    if (step === "talk" && !confirm("Close the call screen? The live coach stops and the conversation is not saved.")) return;
     onClose();
   };
-  const dialed = () => {
+  const begin = () => {
     setStartedAt(Date.now());
     setStep("talk");
   };
@@ -81,7 +83,7 @@ function SpeakerCall({ lead, onClose }: { lead: Lead; onClose: () => void }) {
   const copy = () => navigator.clipboard?.writeText(lead.phone ?? "").then(() => toast.success("Number copied"), () => undefined);
 
   return (
-    <Modal open onClose={close} title="Call on speaker" width="max-w-3xl">
+    <Modal open onClose={close} title="Call with live AI coach" width="max-w-3xl">
       <div className="space-y-4">
         <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-stone-50 p-4">
           <Avatar name={lead.name} />
@@ -105,30 +107,45 @@ function SpeakerCall({ lead, onClose }: { lead: Lead; onClose: () => void }) {
 
         {step === "dial" && (
           <>
-            <ol className="space-y-3">
-              {[
-                [Smartphone, "Dial the number above on your mobile."],
-                [Volume2, "Put the phone on speaker and keep it near the laptop."],
-                [Mic, "When the customer answers, press Start in the live coach. It writes down the call and tells you what to say next."],
-              ].map(([Icon, text], i) => {
-                const I = Icon as typeof Phone;
-                return (
-                  <li key={i} className="flex items-start gap-3 text-sm text-stone-700">
-                    <span className="grid size-7 shrink-0 place-items-center rounded-full bg-brand-50 text-brand-700"><I className="size-4" /></span>
-                    <span className="pt-1">{text as string}</span>
-                  </li>
-                );
-              })}
+            <ol className="grid gap-2 sm:grid-cols-3">
+              {([
+                [Smartphone, "Dial the number on your mobile"],
+                [Volume2, "Put it on speaker, near the laptop"],
+                [Mic, "Press Start: the AI listens and coaches you live"],
+              ] as const).map(([I, text], i) => (
+                <li key={i} className="flex items-start gap-2.5 rounded-xl border border-stone-200 p-3 text-sm text-stone-700">
+                  <span className="grid size-7 shrink-0 place-items-center rounded-full bg-brand-50 text-brand-700"><I className="size-4" /></span>
+                  <span className="pt-0.5">{text}</span>
+                </li>
+              ))}
             </ol>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-xs font-semibold text-stone-500">Customer speaks</p>
+              <div className="inline-flex rounded-xl bg-stone-100 p-1">
+                {LANGS.map((l) => (
+                  <button key={l.k} onClick={() => setLang(l.k)}
+                    className={cn("rounded-lg px-2.5 py-1 text-xs font-semibold transition", lang === l.k ? "bg-white text-stone-900 shadow-sm" : "text-stone-500 hover:text-stone-700")}>
+                    {l.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-xl bg-stone-50 p-3 text-xs text-stone-600">
+              <input type="checkbox" className="mt-0.5 size-4 accent-brand-600" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
+              <span>
+                <b className="text-stone-800">The customer knows this call is AI-assisted and agreed.</b> Short audio clips are sent for transcription (Google Gemini)
+                and are not stored; only the text is kept for the call analysis.
+              </span>
+            </label>
             <div className="flex flex-wrap justify-end gap-2">
               <button className="btn-outline" onClick={() => { setSkipped(true); ended(); }}>Didn't connect, just log it</button>
-              <button className="btn-primary" onClick={dialed}><Phone className="size-4" /> I've dialed, start</button>
+              <button className="btn-primary px-5" disabled={!consent} onClick={begin}><Mic className="size-4" /> Start call &amp; live coach</button>
             </div>
           </>
         )}
 
-        {/* Kept mounted after the call ends, so the coach's transcript can still be saved for the AI analysis. */}
-        {step !== "dial" && !skipped && <LiveCallCoach lead={lead} compact />}
+        {/* Starts listening right away; kept mounted after the call so the conversation is sent for the full AI analysis. */}
+        {step !== "dial" && !skipped && <LiveCallCoach lead={lead} compact autoStart initialLang={lang} stop={step === "log"} autoSave />}
 
         {step === "talk" && (
           <div className="flex justify-end">
@@ -139,7 +156,8 @@ function SpeakerCall({ lead, onClose }: { lead: Lead; onClose: () => void }) {
         {step === "log" && (
           <div className="rounded-2xl border border-stone-200 p-4">
             <p className="mb-3 text-sm font-semibold text-stone-900">How did the call go?</p>
-            <LogCallPanel lead={lead} initialMinutes={elapsed > 5 ? elapsed / 60 : undefined} submitLabel="Save call" onDone={onClose} />
+            <LogCallPanel lead={lead} initialMinutes={elapsed > 5 ? elapsed / 60 : undefined} submitLabel="Save call" requireNextStep
+              onDone={() => { onLogged?.(); onClose(); }} />
           </div>
         )}
       </div>

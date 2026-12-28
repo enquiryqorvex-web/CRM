@@ -1,6 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, TOKEN_KEY, type Me } from "./api";
+import { DESK_SEEN } from "@/lib/atRisk";
+import { setEnabledModules } from "@/lib/modules";
 
 interface AuthState {
   user: Me | null;
@@ -26,6 +28,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<Me | null>(null);
   const [loading, setLoading] = useState(true);
   const qc = useQueryClient();
+  setEnabledModules(user?.org.enabled_modules); // before any page below asks for data
 
   useEffect(() => {
     let token: string | null = null;
@@ -48,6 +51,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const startSession = useCallback((r: { data: { access_token: string; user: Me } }) => {
     try {
       localStorage.setItem(TOKEN_KEY, r.data.access_token);
+      sessionStorage.removeItem(DESK_SEEN); // fresh login: reps land on the Call Desk again
     } catch {
       /* storage unavailable */
     }

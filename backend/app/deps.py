@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import Select, select
 from sqlalchemy.orm import Session
@@ -14,7 +14,7 @@ DB = Annotated[Session, Depends(get_db)]
 
 
 def get_current_user(
-    db: DB, creds: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
+    request: Request, db: DB, creds: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
 ) -> User:
     user_id = decode_access_token(creds.credentials) if creds else None
     user = db.get(User, user_id) if user_id else None
@@ -22,6 +22,11 @@ def get_current_user(
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
     if not user.org.is_active:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Your company account is suspended. Contact Qorvex support.")
+    from app.modules import LABEL, allowed, module_for
+
+    if not allowed(user.org, request.url.path):  # the owner switched this module off for the company
+        name = LABEL[module_for(request.url.path)]
+        raise HTTPException(status.HTTP_403_FORBIDDEN, {"code": "module_off", "message": f"{name} is not part of your plan. Contact Qorvex to turn it on."})
     db.info["actor_id"] = user.id  # change log (app/audit.py): who made this request's edits
     return user
 

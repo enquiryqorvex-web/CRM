@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { useSearchParams } from "react-router";
+import { useNavigate, useParams, useSearchParams } from "react-router";
 import { AlertTriangle, CheckCircle2, Copy, Mail, Plus, RotateCcw, Send, Server, Trash2, Unplug } from "lucide-react";
 import { toast } from "sonner";
 import { EmailPreview, VariableChips } from "@/components/email";
 import { BroadcastsTab } from "@/components/EmailBroadcasts";
-import { Seg, Tabs, Toggle } from "@/components/hrui";
+import { Seg, Toggle } from "@/components/hrui";
 import { EmptyState, PageHeader, PasswordInput, Spinner } from "@/components/ui";
 import { api, errorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -34,14 +34,13 @@ const GOOGLE_RESULT: Record<string, [ok: boolean, text: string]> = {
 export default function EmailPage() {
   const { isManager } = useAuth();
   const status = useEmailStatus();
-  const [params, setParams] = useSearchParams();
-  const asked = params.get("tab") as Tab | null;
+  const [params] = useSearchParams();
+  const nav = useNavigate();
+  const { tab: pathTab } = useParams();
+  // Each tab has its own address (/email/sent …) so the AI Support menu can show them as tabs.
+  const asked = (pathTab ?? params.get("tab")) as Tab | null;
   const tab: Tab = asked && ["templates", "broadcasts", "sent", "mailbox"].includes(asked) && (isManager || asked === "templates" || asked === "sent") ? asked : "templates";
-  const setTab = (t: Tab) => setParams({ tab: t }, { replace: true });
-  const tabs: [Tab, string][] = [["templates", "Templates"]];
-  if (isManager) tabs.push(["broadcasts", "Broadcasts"]);
-  tabs.push(["sent", "Sent log"]);
-  if (isManager) tabs.push(["mailbox", "Mailbox"]);
+  const setTab = (t: Tab) => nav(t === "templates" ? "/email" : `/email/${t}`);
 
   // Coming back from Google's sign-in screen
   const g = params.get("google");
@@ -50,8 +49,13 @@ export default function EmailPage() {
     const [ok, text] = GOOGLE_RESULT[g] ?? GOOGLE_RESULT.error;
     if (ok) toast.success(text, { id: "google-result" });
     else toast.error(text, { id: "google-result", description: params.get("reason") ?? undefined, duration: 10_000 });
-    setParams({ tab: "mailbox" }, { replace: true });
+    nav("/email/mailbox", { replace: true });
   }, [g]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Old links (/email?tab=sent) move to the new address.
+  useEffect(() => {
+    if (!g && !pathTab && asked && asked !== "templates") nav(`/email/${asked}`, { replace: true });
+  }, [g, pathTab, asked]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div className="animate-fade-in space-y-5">
@@ -63,7 +67,6 @@ export default function EmailPage() {
           {isManager && <button className="btn-outline py-1.5 text-sm" onClick={() => setTab("mailbox")}>Set up</button>}
         </div>
       )}
-      <Tabs tabs={tabs} value={tab} onChange={setTab} />
       {tab === "templates" && <TemplatesTab canEdit={isManager} />}
       {tab === "broadcasts" && isManager && <BroadcastsTab />}
       {tab === "sent" && <SentTab />}

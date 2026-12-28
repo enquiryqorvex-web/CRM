@@ -31,7 +31,7 @@ function useLastPages(group?: NavGroup, item?: NavItem) {
     if (!group || !item) return;
     setLast((l) => {
       if (l[group.key] === item.to) return l;
-      const next = { ...l, [group.key]: item.to };
+      const next = { ...l, [group.key]: item.to, ...(item.section ? { [`${group.key}/${item.section}`]: item.to } : {}) };
       localStorage.setItem(LAST_KEY, JSON.stringify(next));
       return next;
     });
@@ -48,7 +48,7 @@ export function TopNav({ right }: { right: ReactNode }) {
   const rowOne = useRef<HTMLElement>(null);
   const rowTwo = useRef<HTMLDivElement>(null);
   const pill = useGlide(rowOne, "[data-here]", here?.key);
-  const bar = useGlide(rowTwo, "[data-active]", `${here?.key}|${current.item?.to}`);
+  const bar = useGlide(rowTwo, "[data-active]", `${here?.key}|${current.item?.to}|${current.item?.section}`);
 
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
@@ -61,6 +61,17 @@ export function TopNav({ right }: { right: ReactNode }) {
     window.addEventListener("keydown", on);
     return () => window.removeEventListener("keydown", on);
   }, []);
+
+  // A group split into sections (AI Support: WhatsApp | Email) shows a switch and only the chosen part's tabs.
+  const sections = here?.sections?.filter((s) => here.items.some((i) => i.section === s.key)) ?? [];
+  const section = current.item?.section ?? sections[0]?.key;
+  const tabs = here ? (sections.length ? here.items.filter((i) => i.section === section) : here.items) : [];
+  const openSection = (key: string) => {
+    if (!here) return;
+    const items = here.items.filter((i) => i.section === key);
+    const to = last[`${here.key}/${key}`];
+    nav(to && items.some((i) => i.to === to) ? to : items[0].to);
+  };
 
   const open = (g: NavGroup) => {
     const to = last[g.key];
@@ -91,7 +102,7 @@ export function TopNav({ right }: { right: ReactNode }) {
                     <g.icon className="size-4 group-hover:animate-wiggle" />
                   </span>
                   {g.label}
-                  {g.key === "messages" && testMode && <span className="rounded bg-amber-400/20 px-1 text-[9px] font-bold text-amber-300">TEST</span>}
+                  {g.key === "aisupport" && testMode && <span className="rounded bg-amber-400/20 px-1 text-[9px] font-bold text-amber-300">TEST</span>}
                 </button>
               );
             })}
@@ -115,10 +126,27 @@ export function TopNav({ right }: { right: ReactNode }) {
               <span aria-hidden className={cn("pointer-events-none absolute bottom-0 h-[3px] rounded-t-full transition-[left,width] duration-500 ease-[cubic-bezier(0.34,1.4,0.5,1)]", here.tone.bar)}
                 style={{ left: bar.left + 8, width: bar.width - 16 }} />
             )}
-            <span className="mr-3 hidden shrink-0 items-center gap-2 text-[11px] font-bold uppercase tracking-[0.12em] text-stone-400 min-[1500px]:flex">
-              <here.icon className="size-4" />{here.title}
-            </span>
-            {here.items.map((i) => {
+            {sections.length > 1 ? (
+              <div className="mr-2 flex shrink-0 items-center gap-0.5 self-center rounded-xl bg-stone-100 p-1 ring-1 ring-inset ring-stone-200/70" role="tablist" aria-label={here.title}>
+                {sections.map((s) => {
+                  const on = s.key === section;
+                  const n = here.items.filter((i) => i.section === s.key).reduce((a, i) => a + (badges[i.to] || 0), 0);
+                  return (
+                    <button key={s.key} type="button" role="tab" aria-selected={on} onClick={() => openSection(s.key)}
+                      className={cn("flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px] font-bold transition",
+                        on ? "bg-white text-ink-900 shadow-sm ring-1 ring-stone-200" : "text-stone-500 hover:text-stone-900")}>
+                      <s.icon className={cn("size-4", on && "text-brand-700")} />{s.label}
+                      {!on && <Count n={n} />}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <span className="mr-3 hidden shrink-0 items-center gap-2 text-[11px] font-bold uppercase tracking-[0.12em] text-stone-400 min-[1500px]:flex">
+                <here.icon className="size-4" />{here.title}
+              </span>
+            )}
+            {tabs.map((i) => {
               const active = current.item === i;
               return (
                 <NavLink key={i.to} to={i.to} end={i.end} title={i.hint} data-active={active || undefined}
@@ -153,7 +181,7 @@ function CommandBar({ onClose }: { onClose: () => void }) {
       const l = x.i.label.toLowerCase();
       if (l.startsWith(t)) return 3;
       if (l.includes(t)) return 2;
-      if (`${x.g.label} ${x.g.title} ${x.i.hint}`.toLowerCase().includes(t)) return 1;
+      if (`${x.g.label} ${x.g.title} ${x.i.section ?? ""} ${x.i.hint}`.toLowerCase().includes(t)) return 1;
       return 0;
     };
     return all.map((x) => ({ x, s: score(x) })).filter((y) => y.s > 0).sort((a, b) => b.s - a.s).map((y) => y.x);
@@ -184,7 +212,7 @@ function CommandBar({ onClose }: { onClose: () => void }) {
               className={cn("flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left", n === at ? "bg-brand-50" : "")}>
               <span className={cn("tile3d grid size-9 shrink-0 place-items-center rounded-xl", g.tone.face)}><i.icon className="size-4" /></span>
               <span className="min-w-0 flex-1">
-                <span className="block text-sm font-semibold text-stone-900">{i.label} <span className="font-normal text-stone-400">· {g.label}</span></span>
+                <span className="block text-sm font-semibold text-stone-900">{i.label} <span className="font-normal text-stone-400">· {g.sections?.find((s) => s.key === i.section)?.label ?? g.label}</span></span>
                 <span className="block truncate text-xs text-stone-500">{i.hint}</span>
               </span>
               <Count n={badges[i.to]} />

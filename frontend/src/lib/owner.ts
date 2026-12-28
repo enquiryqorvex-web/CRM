@@ -59,6 +59,18 @@ export interface OrgRow {
   active_users: number;
   leads: number;
   admin_email: string | null;
+  /** Modules switched on for this company. */
+  modules: string[];
+  /** True when the owner never limited it: every module, including ones added later. */
+  all_modules: boolean;
+}
+
+/** A part of Qorvex the owner can switch on or off per company. */
+export interface ModuleInfo {
+  key: string;
+  label: string;
+  hint: string;
+  requires?: string[];
 }
 
 export interface OwnerStats {

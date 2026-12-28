@@ -9,7 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app import audit  # noqa: F401  (registers soft delete + change log)
 from app.ai.pipeline import recover_interrupted
-from app.api import attendance, auth, calls, copilot, hr, insights, leads, live, monitoring, owner, reports, research, tasks
+from app.api import attendance, auth, calls, copilot, hr, insights, leads, live, live_stream, monitoring, owner, reports, research, tasks
 from app.api import settings as org_settings
 from app.api import email as email_api
 from app.api import careers, email_broadcast
@@ -104,7 +104,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-for r in (ai_support.router, auth.router, leads.router, tasks.router, insights.router, calls.router, research.router, copilot.router, reports.router, live.router, owner.router, org_settings.router, hr.router, attendance.router, monitoring.router, whatsapp.router, phone.router, telephony.router, tickets.router, tickets.owner_router, email_api.router, email_api.lead_router, email_broadcast.router, email_broadcast.public_router, invoices.router, invoices.billing_router, agreements.router, agreements.public_router, sla_api.router, integrations.router, integrations.capture_router, silent.router, planning.router, recovery.router, duplicates.router, health_api.router, recruit.router, recruit_ai_api.router, recruit_ai_api.public_router, accounts_api.router, tally_api.router, tally_api.bridge_router, careers.router, careers.public_router):
+for r in (ai_support.router, auth.router, leads.router, tasks.router, insights.router, calls.router, research.router, copilot.router, reports.router, live.router, live_stream.router, owner.router, org_settings.router, hr.router, attendance.router, monitoring.router, whatsapp.router, phone.router, telephony.router, tickets.router, tickets.owner_router, email_api.router, email_api.lead_router, email_broadcast.router, email_broadcast.public_router, invoices.router, invoices.billing_router, agreements.router, agreements.public_router, sla_api.router, integrations.router, integrations.capture_router, silent.router, planning.router, recovery.router, duplicates.router, health_api.router, recruit.router, recruit_ai_api.router, recruit_ai_api.public_router, accounts_api.router, tally_api.router, tally_api.bridge_router, careers.router, careers.public_router):
     app.include_router(r)
 
 

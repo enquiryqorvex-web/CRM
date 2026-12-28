@@ -70,6 +70,13 @@ class Organization(Base):
     health_settings: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # relationship health weights (app/health.py)
     recruit_settings: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # hiring: recruiters, scorecard (app/recruit.py)
     accounts_settings: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # AI Accounts: Tally ledgers, users (app/accounts.py)
+    modules: Mapped[list | None] = mapped_column(JSON, nullable=True)  # parts of Qorvex this company may use; NULL = all (app/modules.py)
+
+    @property
+    def enabled_modules(self) -> list[str]:
+        from app.modules import enabled
+
+        return enabled(self)
 
     @property
     def lead_field_defs(self) -> list[dict]:

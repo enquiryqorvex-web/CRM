@@ -1,4 +1,5 @@
-import { Link } from "react-router";
+import { Link, Navigate } from "react-router";
+import { DESK_SEEN } from "@/lib/atRisk";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import {
   AlarmClock,
@@ -19,6 +20,7 @@ import { useAuth } from "@/lib/auth";
 import { STAGE_MAP } from "@/lib/constants";
 import { cn, dateShort, inr, relTime } from "@/lib/format";
 import { useDashboard } from "@/lib/queries";
+import { hasModule } from "@/lib/modules";
 
 // Brand-tuned 2-series palette, validated (light surface): jade + blue. Tritan separation sits in the
 // 6-8 floor band, so identity is also carried by fill (area vs line) and the legend with totals.
@@ -82,6 +84,15 @@ function LeadRow({ lead, right }: { lead: Lead; right: React.ReactNode }) {
 }
 
 export default function DashboardPage() {
+  const { isManager } = useAuth();
+  // Sales reps start their day on the Call Desk (once per browser session; My Day still opens after that).
+  if (!isManager && hasModule("calling") && !sessionStorage.getItem(DESK_SEEN)) return <Navigate to="/queue" replace />;
+  // No sales pipeline in this company's plan: home is the WhatsApp AI Support overview instead.
+  if (!hasModule("leads") && hasModule("whatsapp")) return <Navigate to="/ai-support" replace />;
+  return <SalesDashboard />;
+}
+
+function SalesDashboard() {
   const { user, isManager } = useAuth();
   const { data, isLoading } = useDashboard();
   if (isLoading || !data) return <PageLoader />;
@@ -103,9 +114,11 @@ export default function DashboardPage() {
             : `You have ${k.followups_overdue + k.followups_today} follow-ups lined up today. Let's close some deals.`
         }
         actions={
-          <Link to="/queue" className="btn-primary">
-            <PhoneCall className="size-4" /> Start calling
-          </Link>
+          hasModule("calling") ? (
+            <Link to="/queue" className="btn-primary">
+              <PhoneCall className="size-4" /> Start calling
+            </Link>
+          ) : undefined
         }
       />
 

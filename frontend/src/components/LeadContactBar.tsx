@@ -7,6 +7,8 @@ import { cn } from "@/lib/format";
 import { useWaStart } from "@/lib/whatsapp";
 import { useEmailStatus } from "@/lib/email";
 import { ComposeEmail } from "@/components/email";
+import { CallButton } from "@/components/CallDialer";
+import { hasModule } from "@/lib/modules";
 
 export function whatsappLink(lead: Lead, from?: string) {
   const digits = (lead.phone ?? "").replace(/\D/g, "");
@@ -21,6 +23,7 @@ export function LeadContactBar({
   size = "md",
   className,
   hideCall = false,
+  onCallLogged,
 }: {
   lead: Lead;
   from?: string;
@@ -28,6 +31,8 @@ export function LeadContactBar({
   className?: string;
   /** The CRM dialer replaces the phone's own dialer (calls are recorded and coached). */
   hideCall?: boolean;
+  /** A call was saved from the call screen (Call Desk moves to the next lead). */
+  onCallLogged?: () => void;
 }) {
   const big = size === "lg";
   const start = useWaStart();
@@ -45,12 +50,20 @@ export function LeadContactBar({
   };
   return (
     <div className={className ?? "flex flex-wrap gap-2"}>
-      {lead.phone && !hideCall && (
+      {lead.phone && !hideCall && hasModule("calling") && (
+        <CallButton lead={lead} className={big ? "px-5 py-3 text-base" : undefined} onLogged={onCallLogged} />
+      )}
+      {lead.phone && !hideCall && !hasModule("calling") && (
         <a href={`tel:${lead.phone}`} className={big ? "btn-primary px-5 py-3 text-base" : "btn-primary"}>
           <Phone className="size-4" /> Call
         </a>
       )}
-      {lead.phone && (
+      {lead.phone && !hasModule("whatsapp") && (
+        <a href={whatsappLink(lead, from)} target="_blank" rel="noreferrer" className={big ? "btn-outline px-5 py-3 text-base" : "btn-outline"} title="Open in the WhatsApp app on this device">
+          <MessageCircle className="size-4 text-emerald-600" /> WhatsApp
+        </a>
+      )}
+      {lead.phone && hasModule("whatsapp") && (
         <span className="inline-flex">
           <button
             onClick={openChat}

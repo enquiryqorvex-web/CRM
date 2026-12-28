@@ -117,6 +117,7 @@ class Meter:
     output_tokens: int = 0
     calls: int = 0
     by_model: dict[str, list[int]] = field(default_factory=dict)
+    extra_cost: float = 0.0  # ₹ paid to non-Gemini services for this action (e.g. Sarvam speech-to-text)
 
 
 _current: ContextVar[Meter | None] = ContextVar("ai_meter", default=None)
@@ -183,12 +184,12 @@ def metered(org_id: int, action: str, *, units: float = 1, user_id: int | None =
 def _write(m: Meter, units: float, user_id: int | None, ref: str | None, status: str) -> None:
     from app.models import AiUsage, Organization
 
-    if status == "failed" and m.calls == 0:
+    if status == "failed" and m.calls == 0 and not m.extra_cost:
         return  # nothing was spent
     with SessionLocal() as db:
         s = load_settings(db)
         cost_usd = sum(model_cost_usd(s["model_prices"], model, t[0], t[1]) for model, t in m.by_model.items())
-        cost = round(cost_usd * float(s["usd_inr"]), 4)
+        cost = round(cost_usd * float(s["usd_inr"]) + m.extra_cost, 4)
         price = round(s["prices"].get(m.action, 0) * units, 2) if status == "ok" else 0.0
         charged = price if s["charge_wallet"] and price > 0 else 0.0
         if charged:

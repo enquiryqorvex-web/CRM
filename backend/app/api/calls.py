@@ -112,7 +112,9 @@ def _get_call(db: Session, user: User, call_id: int) -> CallAnalysis:
 @router.get("/ai/status")
 def ai_status(_: CurrentUser):
     s = get_settings()
-    return {"llm": llm_status(), "stt": stt_status(), "max_upload_mb": s.max_upload_mb, "audio_extensions": sorted(AUDIO_EXTENSIONS)}
+    return {"llm": llm_status(), "stt": stt_status(), "max_upload_mb": s.max_upload_mb, "audio_extensions": sorted(AUDIO_EXTENSIONS),
+            # Live coach streams audio through Sarvam (near real time) instead of 8-second clips.
+            "live_streaming": bool(s.sarvam_api_key.strip())}
 
 
 # ---------------------------------------------------------------- create

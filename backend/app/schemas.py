@@ -41,6 +41,7 @@ class OrgOut(ORM):
     timezone: str
     wallet_balance: float = 0
     lead_field_defs: list[LeadFieldDef] = []
+    enabled_modules: list[str] = []
 
 
 class MeOut(UserOut):
@@ -202,6 +203,13 @@ class QueueItem(BaseModel):
     lead: LeadOut
     reason: str
     urgency: str  # overdue | today | new
+
+
+class AtRiskItem(BaseModel):
+    lead: LeadOut
+    kind: str  # missed | no_next_step | quiet | not_reachable | bad_call
+    reason: str
+    severity: int  # 0-100, higher = closer to being lost
 
 
 # ---------- Import ----------

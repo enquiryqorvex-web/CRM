@@ -9,6 +9,7 @@ export default defineConfig({
   server: {
     port: 5173,
     // Override with API_PROXY=http://127.0.0.1:8001 to point the dev UI at another backend.
-    proxy: { "/api": process.env.API_PROXY ?? "http://127.0.0.1:8000" },
+    // ws: the live call coach streams audio over a WebSocket (/api/leads/{id}/live/stream).
+    proxy: { "/api": { target: process.env.API_PROXY ?? "http://127.0.0.1:8000", ws: true } },
   },
 });

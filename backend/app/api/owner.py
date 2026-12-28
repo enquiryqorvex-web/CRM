@@ -20,6 +20,7 @@ from app.core.database import utcnow
 from app.core.security import create_access_token, decode_access_token, hash_password, verify_password
 from app.deps import DB, bearer
 from app.models import AiUsage, Lead, Organization, PlatformOwner, Role, User, WalletTxn
+from app.modules import KEYS as MODULE_KEYS, MODULES, clean as clean_modules, enabled as enabled_modules
 
 router = APIRouter(prefix="/api/owner", tags=["owner"])
 
@@ -68,6 +69,8 @@ class OrgRow(BaseModel):
     active_users: int
     leads: int
     admin_email: str | None
+    modules: list[str]  # switched on for this company (all of them unless the owner limited it)
+    all_modules: bool
 
 
 class OrgCreate(BaseModel):
@@ -78,12 +81,14 @@ class OrgCreate(BaseModel):
     admin_name: str = Field(min_length=1, max_length=120)
     admin_email: EmailStr
     admin_password: str = Field(min_length=8, max_length=128)
+    modules: list[str] | None = None  # None = everything
 
 
 class OrgUpdate(BaseModel):
     name: str | None = Field(None, min_length=2, max_length=200)
     industry: str | None = Field(None, max_length=100)
     is_active: bool | None = None
+    modules: list[str] | None = None  # send null to give everything back
 
 
 class WalletIn(BaseModel):
@@ -132,6 +137,12 @@ def _org(db: DB, org_id: int) -> Organization:
     return org
 
 
+def _modules(keys: list[str] | None) -> list[str] | None:
+    """Stored list: None when every module is on (so new modules reach the company too)."""
+    keys = clean_modules(keys)
+    return None if keys is None or set(keys) == set(MODULE_KEYS) else keys
+
+
 def _email_free(db: DB, email: str) -> None:
     if db.scalar(select(User.id).where(func.lower(User.email) == email.lower())):
         raise HTTPException(status.HTTP_409_CONFLICT, f"{email} is already used by another user")
@@ -154,6 +165,7 @@ def _rows(db: DB, orgs: list[Organization]) -> list[OrgRow]:
             id=o.id, name=o.name, industry=o.industry, timezone=o.timezone, is_active=o.is_active,
             wallet_balance=round(o.wallet_balance or 0, 2), signup_source=o.signup_source or "owner", created_at=o.created_at,
             users=users.get(o.id, 0), active_users=active.get(o.id, 0), leads=leads.get(o.id, 0), admin_email=admins.get(o.id),
+            modules=enabled_modules(o), all_modules=o.modules is None,
         )
         for o in orgs
     ]
@@ -210,7 +222,8 @@ def list_orgs(db: DB, _: Owner, q: str | None = Query(None, max_length=100)):
 @router.post("/orgs", response_model=OrgRow, status_code=201)
 def create_org(body: OrgCreate, db: DB, owner: Owner):
     _email_free(db, body.admin_email)
-    org = Organization(name=body.name.strip(), industry=(body.industry or "").strip() or None, timezone=body.timezone, signup_source="owner")
+    org = Organization(name=body.name.strip(), industry=(body.industry or "").strip() or None, timezone=body.timezone, signup_source="owner",
+                       modules=_modules(body.modules))
     db.add(org)
     db.flush()
     db.add(User(org_id=org.id, name=body.admin_name.strip(), email=body.admin_email.lower(), role=Role.admin,
@@ -235,8 +248,16 @@ def update_org(org_id: int, body: OrgUpdate, db: DB, _: Owner):
         org.industry = (body.industry or "").strip() or None
     if body.is_active is not None:
         org.is_active = body.is_active
+    if "modules" in body.model_fields_set:
+        org.modules = _modules(body.modules)
     db.commit()
     return _rows(db, [org])[0]
+
+
+@router.get("/modules")
+def module_catalog(_: Owner):
+    """The parts of Qorvex the owner can switch on or off for each company."""
+    return MODULES
 
 
 # ---------------------------------------------------------------- wallet

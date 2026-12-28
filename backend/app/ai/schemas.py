@@ -132,20 +132,41 @@ class CopilotAnswer(BaseModel):
 # ---------------------------------------------------------------- Live Call Coach
 class RiskSignal(BaseModel):
     type: Literal["price", "competitor", "delay", "trust", "not_interested", "decision_maker", "location", "loan", "other"]
-    evidence: str = Field(description="Short quote or paraphrase of what the customer said, from the transcript.")
+    evidence: str = Field(description="The customer's own words, copied exactly from the transcript (max 15 words). Never a paraphrase.")
 
 
 class LiveCoach(BaseModel):
+    # First on purpose: the model must find what the customer actually said before it decides anything else.
+    heard: str = Field(description="The customer's most recent meaningful words, copied exactly from the transcript (max 20 words). "
+                       "Empty string if the customer has not said anything clear yet.")
     risk_level: Literal["low", "medium", "high"] = Field(description="How likely the lead is to be lost if the call continues as it is now.")
     risk_score: int = Field(description="0-100 chance of losing this lead based on the conversation so far.")
     customer_mood: Literal["positive", "neutral", "hesitant", "negative"]
-    headline: str = Field(description="One short English line for the rep, e.g. 'Price worry: give the breakup, don't discount'.")
+    headline: str = Field(description="One short English line for the rep about what is happening NOW, based only on the transcript, "
+                          "e.g. 'Price worry: give the breakup, don't discount' or 'Going well: ask for a visit date'.")
     signals: list[RiskSignal] = Field(description="Up to 3 loss signals heard most recently. Empty if none.")
-    say_now: str = Field(description="What the rep should say next, 1-2 short spoken sentences, in the requested language.")
+    say_now: str = Field(description="What the rep should say next, 1-2 short spoken sentences, in the requested language. "
+                         "It must answer the words in `heard` directly.")
     say_now_english: str = Field(description="Same line in simple English.")
-    ask_next: str = Field(description="One question to ask next, in the requested language.")
+    ask_next: str = Field(description="One question to ask next, in the requested language. Never something already answered in the call or known data.")
     avoid: list[str] = Field(description="Up to 2 things NOT to say right now.")
-    still_missing: list[str] = Field(description="Up to 3 of: requirement, budget, timeline, decision maker, next step, still not known.")
+    still_missing: list[str] = Field(description="Up to 3 of: requirement, budget, timeline, decision maker, next step, that are NOT yet "
+                                     "known from this call or the known data.")
+
+
+DECK_KEYS = ("price", "family", "competitor", "later", "whatsapp", "loan", "location", "not_interested")
+
+
+class DeckCard(BaseModel):
+    key: Literal["price", "family", "competitor", "later", "whatsapp", "loan", "location", "not_interested"]
+    say: str = Field(description="What the rep says if the customer raises this, 1-2 short spoken sentences, in the requested language, "
+                     "using this lead's details.")
+    say_english: str = Field(description="Same line in simple English.")
+    ask: str = Field(description="One follow-up question, in the requested language.")
+
+
+class LiveDeck(BaseModel):
+    cards: list[DeckCard] = Field(description="Exactly one card per key: price, family, competitor, later, whatsapp, loan, location, not_interested.")
 
 
 # ---------------------------------------------------------------- Lost Deal AI

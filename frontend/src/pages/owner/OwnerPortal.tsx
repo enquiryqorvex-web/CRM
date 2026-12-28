@@ -26,7 +26,7 @@ import { cn, dateShort, dateTime } from "@/lib/format";
 import { useOwnerTickets } from "@/lib/tickets";
 import OwnerAiSpend, { CompanyAiTab } from "./OwnerAiSpend";
 import OwnerTickets from "./OwnerTickets";
-import { getOwnerToken, ownerApi, setOwnerToken, type OrgRow, type OrgUser, type OwnerMe, type OwnerRow, type OwnerStats, type WalletTxn } from "@/lib/owner";
+import { getOwnerToken, ownerApi, setOwnerToken, type ModuleInfo, type OrgRow, type OrgUser, type OwnerMe, type OwnerRow, type OwnerStats, type WalletTxn } from "@/lib/owner";
 
 const credits = (n: number) => n.toLocaleString("en-IN", { maximumFractionDigits: 2 });
 const INDUSTRIES = ["Real Estate", "IT Services / Software", "Education", "Insurance / Finance", "Healthcare", "Automobile", "Retail", "Other"];
@@ -141,6 +141,7 @@ export default function OwnerPortal() {
                     <th className="px-4 py-3">Admin</th>
                     <th className="px-4 py-3 text-right">Users</th>
                     <th className="px-4 py-3 text-right">Leads</th>
+                    <th className="px-4 py-3">Modules</th>
                     <th className="px-4 py-3 text-right">Credits</th>
                     <th className="px-4 py-3">Status</th>
                     <th className="px-4 py-3">Created</th>
@@ -158,6 +159,13 @@ export default function OwnerPortal() {
                       <td className="px-4 py-3 text-stone-600">{o.admin_email ?? "—"}</td>
                       <td className="px-4 py-3 text-right tabular-nums">{o.active_users}</td>
                       <td className="px-4 py-3 text-right tabular-nums">{o.leads.toLocaleString("en-IN")}</td>
+                      <td className="px-4 py-3">
+                        {o.all_modules ? (
+                          <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700">All</span>
+                        ) : (
+                          <span className="text-xs text-stone-600" title={o.modules.join(", ")}>{o.modules.length ? `${o.modules.length} on` : "None"}</span>
+                        )}
+                      </td>
                       <td className="px-4 py-3 text-right font-semibold tabular-nums">{credits(o.wallet_balance)}</td>
                       <td className="px-4 py-3">
                         <StatusPill active={o.is_active} />
@@ -212,6 +220,9 @@ function CreateCompany({ open, onClose, onCreated }: { open: boolean; onClose: (
   const invalidate = useInvalidate();
   const empty = { name: "", industry: "", opening_credits: "", admin_name: "", admin_email: "", admin_password: "" };
   const [f, setF] = useState(empty);
+  const catalog = useModuleCatalog();
+  const all = (catalog.data ?? []).map((m) => m.key);
+  const [mods, setMods] = useState<string[] | null>(null); // null = everything
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
   const create = useMutation({
     mutationFn: async () =>
@@ -220,6 +231,7 @@ function CreateCompany({ open, onClose, onCreated }: { open: boolean; onClose: (
           ...f,
           industry: f.industry || null,
           opening_credits: Number(f.opening_credits) || 0,
+          modules: mods && mods.length < all.length ? mods : null,
         })
       ).data,
   });
@@ -231,6 +243,7 @@ function CreateCompany({ open, onClose, onCreated }: { open: boolean; onClose: (
       toast.success(`${org.name} created`, { description: `Admin login: ${org.admin_email}` });
       invalidate();
       setF(empty);
+      setMods(null);
       onClose();
       onCreated(org.id);
     } catch (err) {
@@ -239,7 +252,7 @@ function CreateCompany({ open, onClose, onCreated }: { open: boolean; onClose: (
   }
 
   return (
-    <Modal open={open} onClose={onClose} title="New company">
+    <Modal open={open} onClose={onClose} title="New company" width="max-w-2xl">
       <form onSubmit={submit} className="space-y-4">
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Company name" className="sm:col-span-2">
@@ -269,6 +282,8 @@ function CreateCompany({ open, onClose, onCreated }: { open: boolean; onClose: (
             <PasswordInput required minLength={8} autoComplete="new-password" value={f.admin_password} onChange={set("admin_password")} placeholder="Min 8 characters, share it securely" />
           </Field>
         </div>
+        <p className="border-t border-stone-100 pt-4 text-xs font-bold uppercase tracking-wide text-stone-400">What this company can use</p>
+        {catalog.data ? <ModulePicker catalog={catalog.data} value={mods ?? all} onChange={setMods} /> : <Spinner className="size-5" />}
         <div className="flex justify-end gap-2 pt-2">
           <button type="button" className="btn-ghost" onClick={onClose}>
             Cancel
@@ -293,7 +308,7 @@ function Field({ label, className, children }: { label: string; className?: stri
 
 /* ------------------------------------------------------------------ company detail */
 
-type Tab = "overview" | "wallet" | "ai" | "users";
+type Tab = "overview" | "modules" | "wallet" | "ai" | "users";
 
 function CompanyModal({ orgId, onClose }: { orgId: number; onClose: () => void }) {
   const [tab, setTab] = useState<Tab>("overview");
@@ -317,6 +332,7 @@ function CompanyModal({ orgId, onClose }: { orgId: number; onClose: () => void }
             {(
               [
                 ["overview", "Overview"],
+                ["modules", o.all_modules ? "Modules (all)" : `Modules (${o.modules.length})`],
                 ["wallet", "Wallet"],
                 ["ai", "AI usage"],
                 ["users", `Users (${o.active_users})`],
@@ -332,12 +348,116 @@ function CompanyModal({ orgId, onClose }: { orgId: number; onClose: () => void }
             ))}
           </div>
           {tab === "overview" && <Overview org={o} />}
+          {tab === "modules" && <ModulesTab org={o} />}
           {tab === "wallet" && <WalletTab org={o} />}
           {tab === "ai" && <CompanyAiTab orgId={o.id} />}
           {tab === "users" && <UsersTab org={o} />}
         </>
       )}
     </Modal>
+  );
+}
+
+/* ------------------------------------------------------------------ modules (what each company may use) */
+function useModuleCatalog() {
+  return useOwnerQuery<ModuleInfo[]>(["modules"], "/api/owner/modules");
+}
+
+const PRESETS: [string, string[] | null][] = [
+  ["Everything", null],
+  ["WhatsApp only", ["whatsapp"]],
+  ["Calling + Coach", ["leads", "calling"]],
+  ["Sales CRM", ["leads", "calling", "reports", "email"]],
+];
+
+/** One card per module. Turning on a module turns on what it needs; turning off a needed one turns off what needs it. */
+function ModulePicker({ catalog, value, onChange }: { catalog: ModuleInfo[]; value: string[]; onChange: (v: string[]) => void }) {
+  const on = new Set(value);
+  const order = catalog.map((m) => m.key);
+  const sorted = (s: Set<string>) => order.filter((k) => s.has(k));
+  function toggle(m: ModuleInfo) {
+    const next = new Set(on);
+    if (next.has(m.key)) {
+      next.delete(m.key);
+      for (const other of catalog) if (other.requires?.includes(m.key)) next.delete(other.key);
+    } else {
+      next.add(m.key);
+      for (const r of m.requires ?? []) next.add(r);
+    }
+    onChange(sorted(next));
+  }
+  const same = (a: string[]) => a.length === value.length && a.every((k) => on.has(k));
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap gap-1.5">
+        {PRESETS.map(([label, keys]) => (
+          <button
+            key={label}
+            type="button"
+            onClick={() => onChange(keys ?? order)}
+            className={cn("chip py-1", same(keys ?? order) ? "border-brand-300 bg-brand-50 text-brand-800" : "border-stone-200 bg-white text-stone-600 hover:border-stone-300")}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <div className="grid gap-2 sm:grid-cols-2">
+        {catalog.map((m) => {
+          const checked = on.has(m.key);
+          const needs = m.requires?.map((r) => catalog.find((c) => c.key === r)?.label).filter(Boolean);
+          return (
+            <label
+              key={m.key}
+              className={cn("flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition", checked ? "border-brand-300 bg-brand-50/50" : "border-stone-200 hover:border-stone-300")}
+            >
+              <input type="checkbox" className="mt-0.5 size-4 accent-brand-600" checked={checked} onChange={() => toggle(m)} />
+              <span className="min-w-0">
+                <span className="block text-sm font-semibold text-stone-900">{m.label}</span>
+                <span className="block text-xs text-stone-500">{m.hint}</span>
+                {needs?.length ? <span className="mt-0.5 block text-[11px] text-stone-400">Needs {needs.join(", ")}</span> : null}
+              </span>
+            </label>
+          );
+        })}
+      </div>
+      <p className="text-xs text-stone-500">Always included: login, home page, Team (logins) and the Support Desk.</p>
+    </div>
+  );
+}
+
+function ModulesTab({ org }: { org: OrgRow }) {
+  const invalidate = useInvalidate();
+  const catalog = useModuleCatalog();
+  const [mods, setMods] = useState<string[]>(org.modules);
+  const save = useMutation({
+    mutationFn: async (modules: string[] | null) => (await ownerApi.patch<OrgRow>(`/api/owner/orgs/${org.id}`, { modules })).data,
+    onSuccess: invalidate,
+  });
+  if (!catalog.data) return <PageLoader />;
+  const all = catalog.data.map((m) => m.key);
+  const changed = mods.length !== org.modules.length || mods.some((k) => !org.modules.includes(k));
+  async function submit() {
+    try {
+      await save.mutateAsync(mods.length === all.length ? null : mods);
+      toast.success("Modules saved", { description: "The company's users see the change the next time they open Qorvex." });
+    } catch (err) {
+      toast.error(errorMessage(err));
+    }
+  }
+  return (
+    <div className="space-y-4">
+      <p className="text-sm text-stone-600">
+        Choose which parts of Qorvex <b>{org.name}</b> can use. Switched-off parts disappear from their menu and are blocked on the server too. Their data is kept,
+        so switching a module back on brings everything back.
+      </p>
+      <ModulePicker catalog={catalog.data} value={mods} onChange={setMods} />
+      <div className="flex justify-end gap-2">
+        <button className="btn-ghost" disabled={!changed} onClick={() => setMods(org.modules)}>Undo</button>
+        <button className="btn-primary" disabled={!changed || save.isPending} onClick={submit}>
+          {save.isPending && <Spinner className="size-4 text-white" />} Save modules
+        </button>
+      </div>
+    </div>
   );
 }
 

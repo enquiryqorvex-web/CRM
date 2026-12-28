@@ -26,7 +26,7 @@ from app.ai.llm import AIError, GeminiProvider  # noqa: E402
 from app.core.config import get_settings  # noqa: E402
 from app.main import app  # noqa: E402
 
-COACH = dict(risk_level="high", risk_score=140, customer_mood="hesitant", headline="Price worry: show the breakup.",
+COACH = dict(heard="Rate romba jaasthi ah irukku sir", risk_level="high", risk_score=140, customer_mood="hesitant", headline="Price worry: show the breakup.",
              signals=[{"type": "price", "evidence": "rate romba jaasthi"}] * 5, say_now="Puriyudhu sir…", say_now_english="I understand, sir…",
              ask_next="Budget evlo sir?", avoid=["a", "b", "c"], still_missing=["budget", "timeline", "decision maker", "next step"])
 prompts: list[str] = []
@@ -46,8 +46,8 @@ def fake_clip(path, *, language=None, context="", wait_s=20):
     return "Rate romba jaasthi ah irukku sir", "ta"
 
 
-def ok(cond, msg):
-    print(("PASS " if cond else "FAIL ") + msg)
+def ok(cond, msg, detail=None):
+    print(("PASS " if cond else "FAIL ") + msg + ("" if cond or detail is None else f"  -> {str(detail)[:300]}"))
     if not cond:
         sys.exit(1)
 
@@ -120,6 +120,19 @@ with TestClient(app) as c:
     c.post(f"{url}/coach", headers=P, json=long)
     ok("LATEST WORDS" in prompts[-1] and prompts[-1].count("a" * 9000) == 0, "long transcript keeps only the recent part")
     ok(c.post(f"{url}/coach", headers=K, json=body).status_code == 404, "coach scoped to own leads")
+
+    # ---- grounding: the coach may only react to what the customer really said
+    saved = dict(COACH)
+    COACH.update(heard="Loan approval kidaikuma nu doubt", signals=[{"type": "loan", "evidence": "loan approval doubt irukku"},
+                                                                  {"type": "price", "evidence": "rate romba jaasthi"}])
+    j = c.post(f"{url}/coach", headers=P, json=body).json()
+    ok([s["type"] for s in j["signals"]] == ["price"], "invented worry (loan, never said) is dropped; real quote kept", j["signals"])
+    ok(j["heard"] == "", "'heard' that is not in the transcript is blanked", j["heard"])
+    COACH.update(heard="", signals=[{"type": "competitor", "evidence": "they went to another builder"}], risk_level="high", risk_score=90)
+    j = c.post(f"{url}/coach", headers=P, json=body).json()
+    ok(j["signals"] == [] and j["risk_level"] == "medium" and j["risk_score"] <= 60, "'high risk' with nothing the customer said is toned down", j)
+    ok("GROUNDING" in live.SYSTEM, "prompt tells the AI to stay on what was said")
+    COACH.clear(); COACH.update(saved)
 
     # ---- end of call: transcript saved through Call Intelligence
     r = c.post(f"/api/leads/{lead['id']}/calls", headers=P, data={"transcript": body["transcript"], "consent": "false"})

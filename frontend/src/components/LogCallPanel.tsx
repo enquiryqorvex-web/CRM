@@ -20,7 +20,14 @@ const TYPES: { key: ActivityType; label: string; icon: typeof Phone }[] = [
   { key: "whatsapp", label: "WhatsApp", icon: MessageCircle },
 ];
 
-export function LogCallPanel({ lead, onDone, submitLabel = "Save", initialMinutes }: { lead: Lead; onDone?: () => void; submitLabel?: string; initialMinutes?: number }) {
+export function LogCallPanel({ lead, onDone, submitLabel = "Save", initialMinutes, requireNextStep = false }: {
+  lead: Lead;
+  onDone?: () => void;
+  submitLabel?: string;
+  initialMinutes?: number;
+  /** Call Desk: an open lead can't be saved without a follow-up date, so it can never be forgotten. */
+  requireNextStep?: boolean;
+}) {
   const startMinutes = initialMinutes ? String(Math.max(0.5, Math.round(initialMinutes * 2) / 2)) : "";
   const [type, setType] = useState<ActivityType>("call");
   const [outcome, setOutcome] = useState<Outcome | null>(null);
@@ -61,7 +68,8 @@ export function LogCallPanel({ lead, onDone, submitLabel = "Save", initialMinute
   }
 
   const needsReason = stage === "lost" && lead.stage !== "lost";
-  const canSubmit = (type !== "call" || outcome) && (!needsReason || lostReason) && !log.isPending;
+  const missingNextStep = requireNextStep && stage !== "won" && stage !== "lost" && !followup;
+  const canSubmit = (type !== "call" || outcome) && (!needsReason || lostReason) && !missingNextStep && !log.isPending;
 
   async function submit() {
     try {
@@ -206,6 +214,11 @@ export function LogCallPanel({ lead, onDone, submitLabel = "Save", initialMinute
               onChange={(e) => setFollowup(e.target.value)}
             />
           </div>
+          {missingNextStep && (
+            <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
+              Pick when to talk next. Every lead leaves the call with a date, so none get forgotten. (Or mark it Won / Lost.)
+            </p>
+          )}
         </div>
       )}
 

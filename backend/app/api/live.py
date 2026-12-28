@@ -42,19 +42,35 @@ _HALLUCINATIONS = re.compile(
 )
 
 SYSTEM = f"""You are Qorvex Live Call Coach. You listen to a phone call that is happening RIGHT NOW between an Indian
-sales executive and a customer, and you quietly coach the executive on screen so the lead is not lost.
+sales executive (Rep) and a customer, and you quietly coach the Rep on screen so the lead is not lost.
 
-The transcript comes from live speech recognition through a laptop mic next to a phone on speaker: it mixes Tamil,
-English and Tanglish, has errors, and does not label speakers. Infer who is speaking from context.
+The transcript comes from live speech recognition through a laptop mic next to a phone on speaker. It mixes Tamil,
+English and Tanglish and has recognition errors. Lines are labelled "Rep:" or "Customer:" where the recogniser could
+tell; labels can be wrong, so check by content (the Rep introduces the company, asks questions and explains; the
+Customer answers about their own needs, budget, family, timing). Unlabelled lines: decide from content.
 
 {COMMON_RULES}
-- Focus on the LAST part of the transcript: what just happened and what the executive should say next.
-- Loss signals to watch: price/budget worry, comparing competitors, "think and tell", "call later", "not now",
-  "send on WhatsApp" as a brush-off, family/boss must decide, location/loan doubts, distrust, losing interest,
-  short or irritated replies, the executive talking too much or pushing.
+GROUNDING (most important, wrong coaching is worse than no coaching):
+- React ONLY to what is actually in the transcript. Never assume a worry, objection or mood the customer did not express.
+- `heard` = the customer's latest meaningful words, copied exactly. say_now must answer those words directly.
+- Every signal's evidence must be the customer's exact words from the transcript. No exact words, no signal.
+- If the customer has raised no concern, signals = [], risk_level = low, and say_now simply moves the conversation to
+  the next missing detail or a concrete next step.
+- If the latest part is unclear, garbled, or only the Rep is talking, set heard = "" and give a short neutral prompt
+  (e.g. ask an open question about their requirement). Do not guess what the customer meant.
+- Words spoken by the Rep are never customer signals (e.g. the Rep explaining price or EMI is not a price/loan worry).
+- Do not suggest asking anything already answered in the call or in the known data, and do not repeat what the Rep
+  just said.
+- "Previous call summary" is background only. Coach on THIS call.
+
+Coaching:
+- Focus on the LAST part of the transcript: what just happened and what the Rep should say next.
+- Loss signals to watch (only when the customer says them): price/budget worry, comparing competitors, "think and
+  tell", "call later", "not now", "send on WhatsApp" as a brush-off, family/boss must decide, location/loan doubts,
+  distrust, losing interest, short or irritated replies; also the Rep talking too much or pushing.
 - risk_level: low = engaged and moving forward; medium = hesitation or an unhandled objection; high = the customer
   is trying to end the call, declined, or is clearly going to a competitor.
-- say_now must be honest and calm: acknowledge the concern, then move to a small concrete next step (visit,
+- say_now must be honest and calm: acknowledge what they said, then move to a small concrete next step (visit,
   call-back time, sending specific details). Never invent discounts, offers, approvals or prices. No pressure or
   false urgency.
 - Spoken and short: 1-2 sentences, no emojis."""
@@ -75,7 +91,9 @@ def _gemini_transcribe(data: bytes, mime: str, language: str, context: str) -> t
     instructions = (
         "This is a few seconds of audio from a LIVE phone sales call in India (phone on speaker, laptop mic). "
         "Transcribe exactly what is said. " + SCRIPT_RULE[language] + " "
-        "If you can tell who is speaking, start each line with 'Rep:' (the salesperson) or 'Customer:'. "
+        "Two voices: the Rep (salesperson) sits right at the mic, so their voice is LOUD and CLEAR; the Customer comes "
+        "through the phone's speaker, so their voice is softer, thinner and phone-like. Start every change of speaker "
+        "on a new line with 'Rep:' or 'Customer:'. If you really cannot tell, leave the line unlabelled. "
         "Output ONLY the transcript. If there is no clear speech, output nothing. Never add words that were not said.\n"
         "The clip may start in the middle of a sentence that began in the previous clip: write only the words "
         "spoken inside this clip, never the earlier part again.\n"
@@ -131,6 +149,15 @@ def drop_repeat(text: str, context: str) -> str:
             return (label + rest[:1].upper() + rest[1:]).strip()
         words_seen += 1
     return ""
+
+
+def said_in(quote: str, transcript: str, need: float = 0.6) -> bool:
+    """True when most words of `quote` occur in the transcript (speech text is messy, so not an exact match)."""
+    q = [w for w in _words(quote) if len(w) > 1]
+    if not q:
+        return False
+    have = set(_words(transcript))
+    return sum(w in have for w in q) / len(q) >= need
 
 
 class LiveText(BaseModel):
@@ -210,7 +237,7 @@ def live_coach(lead_id: int, body: CoachIn, db: DB, user: CurrentUser):
         .limit(1)
     )
     if last and last.insights:
-        ctx.append(f"Previous call summary: {last.insights.get('summary', '')}")
+        ctx.append(f"Previous call summary (background only): {last.insights.get('summary', '')}")
     transcript = body.transcript.strip()
     if len(transcript) > MAX_COACH_CHARS:
         transcript = "…" + transcript[-MAX_COACH_CHARS:]
@@ -222,7 +249,12 @@ def live_coach(lead_id: int, body: CoachIn, db: DB, user: CurrentUser):
     )
     coach, _ = run_ai(SYSTEM, prompt, LiveCoach, user=user, action="live_coach", units=0, ref=f"lead:{lead_id}")
     coach.risk_score = max(0, min(100, coach.risk_score))
-    coach.signals = coach.signals[:3]
+    # Grounding check: keep only quotes that really appear in the call, so the rep never sees an invented worry.
+    coach.signals = [s for s in coach.signals if said_in(s.evidence, transcript)][:3]
+    if coach.heard and not said_in(coach.heard, transcript):
+        coach.heard = ""
+    if not coach.signals and coach.risk_level == "high" and not coach.heard:
+        coach.risk_level, coach.risk_score = "medium", min(coach.risk_score, 60)  # "high" needs something the customer said
     coach.avoid = coach.avoid[:2]
     coach.still_missing = coach.still_missing[:3]
     return coach

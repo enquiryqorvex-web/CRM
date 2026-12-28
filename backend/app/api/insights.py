@@ -13,8 +13,8 @@ from sqlalchemy.orm import selectinload
 
 from app.core.database import utcnow
 from app.deps import DB, CurrentUser, is_manager, scoped_leads
-from app.models import OPEN_STAGES, Activity, ActivityType, CallOutcome, Lead, Role, Stage, Task, User
-from app.schemas import QueueItem
+from app.models import OPEN_STAGES, Activity, ActivityType, CallAnalysis, CallOutcome, CallStatus, Lead, Role, Stage, Task, User
+from app.schemas import AtRiskItem, QueueItem
 from app.services import day_bounds, lead_out, org_tz
 
 router = APIRouter(prefix="/api", tags=["insights"])
@@ -50,6 +50,75 @@ def call_queue(db: DB, user: CurrentUser, limit: int = Query(50, le=200)):
             items.append(QueueItem(lead=lead_out(lead), urgency="new", reason=f"New lead · waiting {_ago(now - lead.created_at)}"))
     rank = {"overdue": 0, "today": 1, "new": 2}
     items.sort(key=lambda i: (rank[i.urgency], -i.lead.score, i.lead.next_followup_at or i.lead.created_at))
+    return items[:limit]
+
+
+# Stages where a lead has shown interest: losing touch here costs the most.
+WARM = (Stage.interested, Stage.demo, Stage.negotiation)
+QUIET_DAYS = 5
+NOT_REACHABLE_TRIES = 3
+
+
+@router.get("/queue/at-risk", response_model=list[AtRiskItem])
+def at_risk(db: DB, user: CurrentUser, limit: int = Query(200, le=500)):
+    """"Don't lose" list: open leads quietly slipping away, one entry per lead with its most serious reason.
+    Reps see their own leads, managers the whole team's.
+
+    missed         follow-up date passed more than a day ago and nobody called
+    not_reachable  the last 3 calls were not answered / busy
+    bad_call       the last AI-reviewed call sounded cold, negative or not interested, but the lead is still open
+    quiet          interested / site visit / negotiation, no contact for 5+ days
+    no_next_step   contacted at least once but no follow-up date is set, so nobody will be reminded
+    """
+    now = utcnow()
+    leads = db.scalars(scoped_leads(user).where(Lead.stage.in_(OPEN_STAGES)).options(selectinload(Lead.owner))).all()
+    if not leads:
+        return []
+    ids = [l.id for l in leads]
+
+    # Last few call outcomes per lead (newest first)
+    tries: dict[int, list[str | None]] = defaultdict(list)
+    for lead_id, outcome in db.execute(
+        select(Activity.lead_id, Activity.outcome)
+        .where(Activity.org_id == user.org_id, Activity.type == ActivityType.call, Activity.lead_id.in_(ids))
+        .order_by(Activity.created_at.desc())
+    ):
+        if len(tries[lead_id]) < NOT_REACHABLE_TRIES:
+            tries[lead_id].append(outcome)
+
+    # Latest finished AI call review per lead
+    review: dict[int, dict] = {}
+    for c in db.scalars(
+        select(CallAnalysis)
+        .where(CallAnalysis.org_id == user.org_id, CallAnalysis.lead_id.in_(ids), CallAnalysis.status.in_((CallStatus.ready, CallStatus.applied)))
+        .order_by(CallAnalysis.created_at.desc())
+    ):
+        review.setdefault(c.lead_id, c.insights or {})
+
+    items: list[AtRiskItem] = []
+    for lead in leads:
+        warm = lead.stage in WARM
+        value_boost = min(10, int(lead.deal_value // 1_000_000))  # bigger deals float up a little
+        found: list[tuple[int, str, str]] = []
+        if lead.next_followup_at and now - lead.next_followup_at > timedelta(days=1):
+            found.append((70 + (15 if warm else 0), "missed", f"Follow-up missed by {_ago(now - lead.next_followup_at)}"))
+        t = tries.get(lead.id, [])
+        if len(t) >= NOT_REACHABLE_TRIES and all(o in (CallOutcome.no_answer, CallOutcome.busy) for o in t):
+            found.append((60, "not_reachable", f"Didn't pick up the last {len(t)} calls. Try WhatsApp or another time"))
+        r = review.get(lead.id)
+        if r and (r.get("interest_level") in ("cold", "not_interested") or r.get("sentiment") == "negative"):
+            mood = "not interested" if r.get("interest_level") == "not_interested" else "cold" if r.get("interest_level") == "cold" else "unhappy"
+            found.append((65 + (10 if warm else 0), "bad_call", f"Last call sounded {mood}. Call back with a fresh reason"))
+        if warm and (lead.last_contacted_at is None or now - lead.last_contacted_at > timedelta(days=QUIET_DAYS)):
+            since = f"{_ago(now - lead.last_contacted_at)}" if lead.last_contacted_at else "ever"
+            found.append((75, "quiet", f"Interested, but no contact in {since}" if lead.last_contacted_at else "Interested, but never contacted"))
+        if lead.next_followup_at is None and lead.last_contacted_at is not None:
+            found.append((50 + (20 if warm else 0), "no_next_step", "No follow-up date set, so nobody will be reminded"))
+        if not found:
+            continue
+        sev, kind, reason = max(found)
+        items.append(AtRiskItem(lead=lead_out(lead), kind=kind, reason=reason, severity=min(100, sev + value_boost)))
+    items.sort(key=lambda i: (-i.severity, -i.lead.deal_value))
     return items[:limit]
 
 

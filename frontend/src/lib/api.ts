@@ -1,4 +1,5 @@
 import axios, { AxiosError } from "axios";
+import { hasModule, MODULE_LABEL, moduleForApi } from "@/lib/modules";
 
 export const TOKEN_KEY = "qorvex.token";
 
@@ -13,6 +14,11 @@ function readToken(): string | null {
 export const api = axios.create({ baseURL: import.meta.env.VITE_API_URL ?? "" });
 
 api.interceptors.request.use((config) => {
+  // A module the owner switched off for this company: don't call it at all (the server would refuse anyway).
+  const key = moduleForApi(config.url ?? "");
+  if (!hasModule(key)) {
+    return Promise.reject(Object.assign(new Error(`${MODULE_LABEL[key!]} is not part of your plan`), { config, moduleOff: key }));
+  }
   const token = readToken();
   if (token) config.headers.Authorization = `Bearer ${token}`;
   return config;
@@ -57,7 +63,7 @@ export interface User {
   is_active: boolean;
 }
 export interface Me extends User {
-  org: { id: number; name: string; industry: string | null; timezone: string; wallet_balance: number; lead_field_defs: LeadFieldDef[] };
+  org: { id: number; name: string; industry: string | null; timezone: string; wallet_balance: number; lead_field_defs: LeadFieldDef[]; enabled_modules: string[] };
 }
 
 /** An extra lead detail a business captures (Property Type, Course, Vehicle Model…). */

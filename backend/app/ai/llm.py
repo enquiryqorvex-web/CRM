@@ -125,6 +125,134 @@ class GeminiProvider:
         raise AIError(f"All configured Gemini models are busy right now ({', '.join(self.models)}). Please retry in a minute.") from last
 
 
+    def stream_text(self, *, system: str, prompt: str, on_text, max_output_tokens: int = 700) -> str:
+        """Plain-text streaming (live call coach): `on_text(delta)` gets the words as Gemini writes them, so the rep
+        starts reading in about a second. Busy models fall through to the next one, like generate_structured."""
+        from google.genai import errors
+
+        last: AIError | None = None
+        for model in self.models:
+            for thinking in (True, False):  # some models reject the thinking setting: retry once without it
+                parts: list[str] = []
+                try:
+                    chunk = self._hedged_stream(model, system, prompt, max_output_tokens, thinking, parts, on_text)
+                except errors.ClientError as e:
+                    code = getattr(e, "code", None)
+                    msg = str(getattr(e, "message", "") or e)
+                    if code in (401, 403) or "api key" in msg.lower():
+                        raise AIError("Gemini API key is invalid or not allowed. Check GEMINI_API_KEY in backend/.env.", retryable=False) from e
+                    if code == 400 and thinking and not parts:
+                        continue
+                    if code in (404, 429):
+                        last = AIError(f"Gemini model {model} unavailable ({code}).", busy=True)
+                        break
+                    raise AIError(f"Gemini rejected the request ({code}): {msg[:300]}", retryable=False) from e
+                except (errors.ServerError, errors.APIError) as e:
+                    if parts:  # the rep already sees part of the answer: keep it
+                        return "".join(parts)
+                    last = AIError("Gemini is busy right now. Please retry in a moment.", busy=True)
+                    break
+                except Exception as e:
+                    if parts:
+                        return "".join(parts)
+                    raise AIError("Could not reach Gemini (network or timeout).", busy=True) from e
+                if chunk is not None:
+                    _meter(model, chunk)  # the last chunk carries the token usage
+                if parts:
+                    self.model = model
+                    return "".join(parts)
+                break
+        raise last or AIError("Gemini returned no content.")
+
+    # Measured on the free tier: most answers start in ~1 s, but about 1 in 5 requests stalls for 5 s or more.
+    # If the first word hasn't arrived by these times (seconds), send another identical request in parallel and keep
+    # whichever starts first. Each extra request costs a few paise on flash-lite; a stalled one costs the rep 5-10 s.
+    HEDGE_AT_S = (1.0, 2.2)
+
+    def _hedged_stream(self, model, system, prompt, max_output_tokens, thinking, parts, on_text):
+        """Stream one answer from `model`, sending duplicate requests while none has started writing.
+        Calls on_text in this thread; fills `parts`; returns the winner's last chunk (for metering).
+        Raises the request's error when every attempt fails before any text."""
+        import queue
+        import threading
+        import time
+
+        from google.genai import errors
+
+        types = self._types
+        config = types.GenerateContentConfig(
+            system_instruction=system, temperature=0.2, max_output_tokens=max_output_tokens,
+            # MINIMAL: the coach answer is short and the reasoning lives in the prompt; thinking only adds delay
+            thinking_config=types.ThinkingConfig(thinking_level=types.ThinkingLevel.MINIMAL) if thinking else None,
+        )
+        q: queue.Queue = queue.Queue()
+        winner: list[int | None] = [None]
+
+        def attempt(tag: int) -> None:
+            chunk = None
+            try:
+                for chunk in self._client.models.generate_content_stream(model=model, contents=prompt, config=config):
+                    if winner[0] is not None and tag != winner[0]:
+                        return  # another request won: drop this stream
+                    text = chunk.text if chunk.candidates else None
+                    if text:
+                        q.put((tag, "text", text))
+                q.put((tag, "done", chunk))
+            except Exception as e:  # handed to the caller, which maps it to an AIError
+                q.put((tag, "err", e))
+
+        t0 = time.monotonic()
+        launched = 0
+        running = 0
+
+        def launch() -> None:
+            nonlocal launched, running
+            threading.Thread(target=attempt, args=(launched,), daemon=True).start()
+            launched += 1
+            running += 1
+
+        launch()
+        error: Exception | None = None
+        while running:
+            spare = launched - 1 < len(self.HEDGE_AT_S)  # another backup may still be sent
+            if winner[0] is None and spare:
+                timeout = max(0.0, t0 + self.HEDGE_AT_S[launched - 1] - time.monotonic())
+            else:
+                timeout = 60
+            try:
+                tag, kind, val = q.get(timeout=timeout)
+            except queue.Empty:
+                if winner[0] is None and spare:
+                    log.info("Gemini %s slow to start; sending request %d", model, launched + 1)
+                    launch()
+                    continue
+                raise TimeoutError("Gemini stream stalled")
+            if kind == "text":
+                if winner[0] is None:
+                    winner[0] = tag
+                if tag == winner[0]:
+                    parts.append(val)
+                    on_text(val)
+                continue
+            running -= 1
+            if kind == "done":
+                if tag == winner[0] or (winner[0] is None and running == 0):
+                    return val
+            elif tag == winner[0]:
+                raise val  # failed mid-answer: the caller keeps what the rep already sees
+            elif winner[0] is None:
+                error = val
+                if spare and not isinstance(val, errors.ClientError):
+                    # "model busy" (503) or a network blip before any text: retry on the same model now,
+                    # which is faster than falling back to the slower models
+                    launch()
+                    continue
+                if running == 0:
+                    raise val
+        if error:
+            raise error
+        return None
+
     # Gemini accepts up to ~20 MB per request including the prompt; bigger audio goes through the Files API.
     INLINE_AUDIO_MAX = 14 * 1024 * 1024
 

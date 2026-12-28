@@ -34,6 +34,7 @@ import { TemperaturePill } from "@/components/Temperature";
 import { LeadInvoicesCard } from "@/components/invoices";
 import { LeadAgreementsCard, LeadSlaBanner } from "@/components/agreements";
 import { PassportCard } from "@/components/Health";
+import { hasModule } from "@/lib/modules";
 
 const ACT_ICON = { call: Phone, note: StickyNote, whatsapp: MessageCircle, email: Mail, stage_change: RefreshCw, system: Clock };
 const ACT_TONE = {
@@ -236,12 +237,13 @@ export default function LeadDetailPage() {
     }
   }
 
+  const calling = hasModule("calling"); // AI Calling & Coach switched on for this company
   const tabs: { key: Tab; label: string; count?: number; dot?: boolean }[] = [
     { key: "activity", label: "Activity", count: acts.data?.length },
     { key: "calls", label: "Call recordings", count: recordings.length || undefined, dot: toReview > 0 },
     { key: "coach", label: "Live coach" },
     { key: "brief", label: "Pre-call brief" },
-  ];
+  ].filter((t) => t.key === "activity" || calling) as typeof tabs;
 
   return (
     <div className="animate-fade-in space-y-5">
@@ -251,7 +253,7 @@ export default function LeadDetailPage() {
         <span className="truncate font-medium text-stone-800">{l.name}</span>
       </nav>
 
-      <LeadSlaBanner leadId={l.id} />
+      {hasModule("money") && <LeadSlaBanner leadId={l.id} />}
 
       {/* Header */}
       <div className="card">
@@ -288,8 +290,8 @@ export default function LeadDetailPage() {
             </p>
           </div>
           <div className="flex w-full gap-2 sm:w-auto">
-            <CallButton lead={l} />
-            <LeadContactBar lead={l} from={user?.name} hideCall className="flex flex-1 gap-2 max-sm:[&>a]:flex-1 max-sm:[&>a]:px-3 sm:flex-none" />
+            {calling && <CallButton lead={l} />}
+            <LeadContactBar lead={l} from={user?.name} hideCall={calling} className="flex flex-1 gap-2 max-sm:[&>a]:flex-1 max-sm:[&>a]:px-3 sm:flex-none" />
             <button className="btn-outline px-3" onClick={() => setEditing(true)} title="Edit lead" aria-label="Edit lead">
               <Pencil className="size-4" />
             </button>
@@ -424,8 +426,8 @@ export default function LeadDetailPage() {
             </h3>
             <CustomFieldList values={l.custom_fields} />
           </div>
-          <LeadInvoicesCard lead={l} />
-          <LeadAgreementsCard lead={l} />
+          {hasModule("money") && <LeadInvoicesCard lead={l} />}
+          {hasModule("money") && <LeadAgreementsCard lead={l} />}
         </aside>
       </div>
 

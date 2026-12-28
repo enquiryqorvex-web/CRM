@@ -49,6 +49,7 @@ const WaFlowEditor = lazy(() => import("@/pages/whatsapp/FlowEditor"));
 const Leads = lazy(() => import("@/pages/Leads"));
 const Pipeline = lazy(() => import("@/pages/Pipeline"));
 const Queue = lazy(() => import("@/pages/Queue"));
+const DontLose = lazy(() => import("@/pages/DontLose"));
 const Team = lazy(() => import("@/pages/Team"));
 const Attendance = lazy(() => import("@/pages/Attendance"));
 const Leaves = lazy(() => import("@/pages/Leaves"));
@@ -115,6 +116,7 @@ createRoot(document.getElementById("root")!).render(
             >
               <Route index element={<Dashboard />} />
               <Route path="queue" element={<Queue />} />
+              <Route path="dont-lose" element={<DontLose />} />
               <Route path="leads" element={<Leads />} />
               <Route path="leads/:id" element={<LeadDetail />} />
               <Route path="pipeline" element={<Pipeline />} />
@@ -126,6 +128,7 @@ createRoot(document.getElementById("root")!).render(
               <Route path="phone-calls" element={<Navigate to="/ai-sales" replace />} />
               <Route path="tickets" element={<Tickets />} />
               <Route path="email" element={<EmailPage />} />
+              <Route path="email/:tab" element={<EmailPage />} />
               <Route path="invoices" element={<InvoicesPage />} />
               <Route path="sla" element={<SlaPage />} />
               <Route path="integrations" element={<IntegrationsPage />} />

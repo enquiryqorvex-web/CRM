@@ -9,6 +9,7 @@ import { api, errorMessage, type Role } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/format";
 import { currentPosition, fmtDate, fmtTime, PRESENCE, useDepartments, useEmployees, useHRMutation, useHRSettings, WEEKDAYS, type Employee, type HRSettings } from "@/lib/hr";
+import { hasModule } from "@/lib/modules";
 
 type Tab = "members" | "settings";
 
@@ -577,7 +578,7 @@ export default function TeamPage() {
         subtitle={`${active} active members in ${user?.org.name}`}
         actions={<button className="btn-primary" onClick={() => setAdding(true)}><UserPlus className="size-4" /> Add member</button>}
       />
-      <Tabs tabs={[["members", "Members"], ["settings", "HR settings"]]} value={tab} onChange={setTab} />
+      {hasModule("hr") && <Tabs tabs={[["members", "Members"], ["settings", "HR settings"]]} value={tab} onChange={setTab} />}
       {tab === "members" && <Members />}
       {tab === "settings" && <Settings />}
       <AddMember open={adding} onClose={() => setAdding(false)} />

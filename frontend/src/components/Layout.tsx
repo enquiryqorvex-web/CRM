@@ -1,6 +1,8 @@
 import { Suspense, useEffect, useRef, useState } from "react";
 import { Outlet, useLocation } from "react-router";
-import { ChevronDown, LogOut, Menu, X } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { ChevronDown, LogOut, Menu, Wallet, X } from "lucide-react";
+import { api, type Me } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/format";
 import { MonitoringAgent } from "./MonitoringAgent";
@@ -8,6 +10,7 @@ import { Aurora, MotionFx } from "./MotionFx";
 import { SideNav } from "./SideNav";
 import { TopNav } from "./TopNav";
 import { Avatar, PageLoader } from "./ui";
+import { ModuleGate } from "@/components/ModuleGate";
 
 const DESKTOP = "(min-width: 1024px)";
 
@@ -21,6 +24,38 @@ function useIsDesktop() {
     return () => mq.removeEventListener("change", on);
   }, []);
   return desktop;
+}
+
+/** The company's AI credit balance (live coach, AI replies, briefs …), always in view for admins and managers.
+    Refreshed every minute and when the window regains focus, so it follows what AI features spend. */
+function WalletChip({ dark }: { dark?: boolean }) {
+  const { user, isManager } = useAuth();
+  const me = useQuery({
+    queryKey: ["me", "wallet"],
+    queryFn: async () => (await api.get<Me>("/api/auth/me")).data,
+    enabled: !!user && isManager,
+    refetchInterval: 60_000,
+    refetchOnWindowFocus: true,
+  });
+  if (!user || !isManager) return null;
+  const bal = me.data?.org.wallet_balance ?? user.org.wallet_balance ?? 0;
+  const tone = bal <= 0 ? "empty" : bal < 50 ? "low" : "ok";
+  return (
+    <div
+      title={tone === "empty" ? "AI credits are finished: the live coach and other AI features are paused. Contact Qorvex to top up." : "AI credits: used by the live call coach, AI replies, briefs and call analysis"}
+      className={cn(
+        "flex h-10 items-center gap-2 rounded-xl px-3 text-sm ring-1 ring-inset",
+        tone === "empty" ? "bg-rose-500/15 text-rose-200 ring-rose-400/40" : tone === "low" ? "bg-amber-400/15 text-amber-200 ring-amber-300/40" : dark ? "bg-white/[0.07] text-stone-200 ring-white/[0.08]" : "bg-white text-stone-700 ring-stone-200",
+        !dark && tone === "empty" && "bg-rose-50 text-rose-700 ring-rose-200",
+        !dark && tone === "low" && "bg-amber-50 text-amber-800 ring-amber-200",
+      )}
+    >
+      <Wallet className="size-4" />
+      <span className="hidden text-[11px] font-semibold opacity-80 min-[1500px]:inline">AI wallet</span>
+      <span className="font-bold tabular-nums">₹{bal.toLocaleString("en-IN", { maximumFractionDigits: 2 })}</span>
+      {tone === "empty" && <span className="rounded bg-rose-500 px-1.5 text-[10px] font-bold text-white">Top up</span>}
+    </div>
+  );
 }
 
 function UserMenu({ dark, compact }: { dark?: boolean; compact?: boolean }) {
@@ -86,6 +121,7 @@ export function Layout() {
             right={
               <>
                 <MonitoringAgent enabled />
+                <WalletChip dark />
                 <UserMenu dark compact />
               </>
             }
@@ -111,6 +147,7 @@ export function Layout() {
               </button>
               <div className="ml-auto flex shrink-0 items-center gap-2">
                 <MonitoringAgent enabled />
+                <WalletChip />
                 <UserMenu />
               </div>
             </div>
@@ -122,7 +159,9 @@ export function Layout() {
         <MotionFx />
         <div ref={stage} className="page-stage relative w-full p-4 sm:p-6 lg:p-8">
           <Suspense fallback={<PageLoader />}>
-            <Outlet />
+            <ModuleGate>
+              <Outlet />
+            </ModuleGate>
           </Suspense>
         </div>
       </main>

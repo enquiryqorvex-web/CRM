@@ -3,7 +3,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router";
 import { BookOpenCheck,
-  ArchiveRestore,
   BellRing,
   Bot,
   Boxes,
@@ -15,7 +14,6 @@ import { BookOpenCheck,
   ClipboardList,
   Clock3,
   Contact,
-  CopyX,
   FileSignature,
   FileText,
   FlaskConical,
@@ -26,22 +24,22 @@ import { BookOpenCheck,
   Inbox,
   Kanban,
   LifeBuoy,
-  ListChecks,
   Mail,
   Megaphone,
   MessageCircle,
   MonitorDot,
   PhoneCall,
+  PhoneOutgoing,
   Plug,
   Receipt,
+  Send,
   Settings,
-  SlidersHorizontal,
+  ShieldAlert,
   Sun,
   Target,
   TrendingUp,
   Users,
   UsersRound,
-  Wand2,
   Workflow,
   Wrench,
 } from "lucide-react";
@@ -55,7 +53,9 @@ import { useTicketStats } from "@/lib/tickets";
 import { useSilentCount } from "@/lib/silent";
 import { useHiringSummary } from "@/lib/hiring";
 import { useDupStats } from "@/lib/duplicates";
+import { useAtRisk } from "@/lib/atRisk";
 import { LogoMark, Wordmark } from "./Logo";
+import { hasModule, moduleForPage } from "@/lib/modules";
 
 type Icon = typeof Home;
 
@@ -67,6 +67,13 @@ interface Item {
   end?: boolean;
   manager?: boolean;
   also?: string[]; // other paths that belong to this page (e.g. /import -> Leads)
+  section?: string; // key of the group's section this page sits in (AI Support: whatsapp / email)
+}
+
+interface Section {
+  key: string;
+  label: string;
+  icon: Icon;
 }
 
 interface Group {
@@ -75,6 +82,7 @@ interface Group {
   title: string; // panel heading
   blurb: string;
   icon: Icon;
+  sections?: Section[]; // a group can split into separate parts, each with its own tabs
   // One logo colour for every category: jade blending into ink. Static strings so Tailwind keeps them.
   tone: { tile: string; icon: string; bar: string; dot: string; strip: string; chip: string; on: string; hover: string; face: string; edge: string };
   items: Item[];
@@ -92,46 +100,37 @@ const GROUPS: Group[] = [
     ],
   },
   {
-    key: "leads", label: "Leads", title: "Leads & Deals", blurb: "Everyone you're selling to", icon: Contact,
+    key: "leads", label: "AI Call", title: "AI Call", blurb: "Your leads, called with a live AI coach so none slip away", icon: PhoneCall,
     tone: { tile: "bg-brand-500/15 ring-brand-400/40", icon: "text-brand-300", bar: "bg-brand-400", dot: "bg-brand-500/15 text-brand-300", strip: "bg-linear-to-r from-brand-50 via-stone-100 to-paper border-stone-200", chip: "bg-brand-600 text-white", on: "text-ink-900 ring-brand-200 bg-white shadow-sm", hover: "hover:bg-white/70 hover:text-ink-900", face: "bg-linear-to-br from-brand-400 to-ink-800 text-white shadow-brand-600/50", edge: "shadow-[0_3px_0_var(--color-brand-300)]" },
     items: [
       { to: "/leads", label: "Leads", hint: "Find, add and import leads", icon: Users, also: ["/import"] },
+      { to: "/queue", label: "Call Desk", hint: "One lead at a time, AI coach on every call", icon: PhoneOutgoing },
+      { to: "/dont-lose", label: "Don't Lose", hint: "Leads slipping away: call them first", icon: ShieldAlert },
       { to: "/pipeline", label: "Deal Board", hint: "Drag deals from stage to stage", icon: Kanban },
       { to: "/followups", label: "Follow-ups", hint: "Every promise made to a customer", icon: CalendarCheck2 },
       { to: "/silent-leads", label: "Silent Leads", hint: "Open leads nobody has touched", icon: BellRing },
       { to: "/health", label: "Customer Health", hint: "Who's happy, slipping or at risk", icon: HeartPulse },
-      { to: "/duplicates", label: "Duplicate Lock", hint: "Same customer can't be added twice", icon: CopyX },
-      { to: "/research", label: "Lead Cleanup", hint: "Fix duplicates and missing details", icon: Wand2 },
-      { to: "/settings/lead-fields", label: "Lead Fields", hint: "Extra details your business needs", icon: SlidersHorizontal, manager: true },
+      { to: "/ai-sales", label: "Call Review", hint: "Recordings, call scores, objection coach, lost deals", icon: Target, also: ["/phone-calls", "/calls", "/copilot", "/lost-deals"] },
     ],
   },
   {
-    key: "calls", label: "Calls", title: "Calls", blurb: "Talk to customers, let AI take notes", icon: PhoneCall,
+    key: "aisupport", label: "AI Support", title: "AI Support", blurb: "WhatsApp and email with customers: AI answers, your team takes the hard chats", icon: Bot,
+    sections: [{ key: "whatsapp", label: "WhatsApp", icon: MessageCircle }, { key: "email", label: "Email", icon: Mail }],
     tone: { tile: "bg-brand-500/15 ring-brand-400/40", icon: "text-brand-300", bar: "bg-brand-400", dot: "bg-brand-500/15 text-brand-300", strip: "bg-linear-to-r from-brand-50 via-stone-100 to-paper border-stone-200", chip: "bg-brand-600 text-white", on: "text-ink-900 ring-brand-200 bg-white shadow-sm", hover: "hover:bg-white/70 hover:text-ink-900", face: "bg-linear-to-br from-brand-400 to-ink-800 text-white shadow-brand-600/50", edge: "shadow-[0_3px_0_var(--color-brand-300)]" },
     items: [
-      { to: "/queue", label: "Next Calls", hint: "Who to call now, most urgent first", icon: ListChecks },
-    ],
-  },
-  {
-    key: "aisupport", label: "AI Support", title: "AI Support", blurb: "24/7 WhatsApp support staff: AI answers, your team takes the hard chats", icon: Bot,
-    tone: { tile: "bg-brand-500/15 ring-brand-400/40", icon: "text-brand-300", bar: "bg-brand-400", dot: "bg-brand-500/15 text-brand-300", strip: "bg-linear-to-r from-brand-50 via-stone-100 to-paper border-stone-200", chip: "bg-brand-600 text-white", on: "text-ink-900 ring-brand-200 bg-white shadow-sm", hover: "hover:bg-white/70 hover:text-ink-900", face: "bg-linear-to-br from-brand-400 to-ink-800 text-white shadow-brand-600/50", edge: "shadow-[0_3px_0_var(--color-brand-300)]" },
-    items: [
-      { to: "/ai-support", end: true, label: "Overview", hint: "Chats AI handled, time and money saved", icon: Gauge },
-      { to: "/whatsapp", end: true, label: "WhatsApp Inbox", hint: "Reply to customer chats", icon: Inbox },
-      { to: "/whatsapp/contacts", label: "Contacts", hint: "Everyone you message or who messages you", icon: Contact },
-      { to: "/whatsapp/assistant", label: "AI Assistant", hint: "Knowledge base, replies and hand-over", icon: Bot, also: ["/ai-support/knowledge"] },
-      { to: "/whatsapp/flows", label: "Chat Flows", hint: "Tap-to-answer conversations", icon: Workflow },
-      { to: "/whatsapp/campaigns", label: "WhatsApp Broadcasts", hint: "One message to many numbers", icon: Megaphone, manager: true },
-      { to: "/whatsapp/templates", label: "Message Templates", hint: "Meta-approved chat openers", icon: FileText },
-      { to: "/whatsapp/tools", label: "Contact Tools", hint: "Turn chats and lists into leads", icon: Wrench },
-      { to: "/whatsapp/settings", label: "WhatsApp Setup", hint: "Business number, webhook and API", icon: MessageCircle, manager: true },
-    ],
-  },
-  {
-    key: "messages", label: "Email", title: "Email", blurb: "Mail to and from customers", icon: Mail,
-    tone: { tile: "bg-brand-500/15 ring-brand-400/40", icon: "text-brand-300", bar: "bg-brand-400", dot: "bg-brand-500/15 text-brand-300", strip: "bg-linear-to-r from-brand-50 via-stone-100 to-paper border-stone-200", chip: "bg-brand-600 text-white", on: "text-ink-900 ring-brand-200 bg-white shadow-sm", hover: "hover:bg-white/70 hover:text-ink-900", face: "bg-linear-to-br from-brand-400 to-ink-800 text-white shadow-brand-600/50", edge: "shadow-[0_3px_0_var(--color-brand-300)]" },
-    items: [
-      { to: "/email", label: "Email", hint: "Gmail or SMTP mail and broadcasts", icon: Mail },
+      { section: "whatsapp", to: "/ai-support", end: true, label: "Overview", hint: "Chats AI handled, time and money saved", icon: Gauge },
+      { section: "whatsapp", to: "/whatsapp", end: true, label: "Inbox", hint: "Reply to customer chats", icon: Inbox },
+      { section: "whatsapp", to: "/whatsapp/contacts", label: "Contacts", hint: "Everyone you message or who messages you", icon: Contact },
+      { section: "whatsapp", to: "/whatsapp/assistant", label: "AI Assistant", hint: "Knowledge base, replies and hand-over", icon: Bot, also: ["/ai-support/knowledge"] },
+      { section: "whatsapp", to: "/whatsapp/flows", label: "Chat Flows", hint: "Tap-to-answer conversations", icon: Workflow },
+      { section: "whatsapp", to: "/whatsapp/campaigns", label: "Broadcasts", hint: "One WhatsApp message to many numbers", icon: Megaphone, manager: true },
+      { section: "whatsapp", to: "/whatsapp/templates", label: "Templates", hint: "Meta-approved chat openers", icon: FileText },
+      { section: "whatsapp", to: "/whatsapp/tools", label: "Contact Tools", hint: "Turn chats and lists into leads", icon: Wrench },
+      { section: "whatsapp", to: "/whatsapp/settings", label: "Setup", hint: "Business number, webhook and API", icon: Settings, manager: true },
+      { section: "email", to: "/email", end: true, label: "Templates", hint: "Emails with lead details filled in", icon: FileText },
+      { section: "email", to: "/email/broadcasts", label: "Broadcasts", hint: "One email to many people", icon: Megaphone, manager: true },
+      { section: "email", to: "/email/sent", label: "Sent Log", hint: "Every email sent, and any that failed", icon: Send },
+      { section: "email", to: "/email/mailbox", label: "Mailbox", hint: "Connect Gmail or SMTP", icon: Settings, manager: true },
     ],
   },
   {
@@ -159,15 +158,13 @@ const GROUPS: Group[] = [
     tone: { tile: "bg-brand-500/15 ring-brand-400/40", icon: "text-brand-300", bar: "bg-brand-400", dot: "bg-brand-500/15 text-brand-300", strip: "bg-linear-to-r from-brand-50 via-stone-100 to-paper border-stone-200", chip: "bg-brand-600 text-white", on: "text-ink-900 ring-brand-200 bg-white shadow-sm", hover: "hover:bg-white/70 hover:text-ink-900", face: "bg-linear-to-br from-brand-400 to-ink-800 text-white shadow-brand-600/50", edge: "shadow-[0_3px_0_var(--color-brand-300)]" },
     items: [
       { to: "/ai-accounts", label: "AI Accounts", hint: "Dealer orders to Tally entries", icon: BookOpenCheck },
-      { to: "/ai-sales", label: "AI Sales", hint: "Call review, insights, coaching", icon: Target, also: ["/phone-calls", "/calls", "/copilot", "/lost-deals"] },
     ],
   },
   {
-    key: "setup", label: "Setup", title: "Setup", blurb: "Connect Qorvex to your other tools", icon: Settings,
+    key: "setup", label: "Setup", title: "Setup", blurb: "Bring leads in from JustDial, IndiaMART, Meta & more", icon: Settings,
     tone: { tile: "bg-brand-500/15 ring-brand-400/40", icon: "text-brand-300", bar: "bg-brand-400", dot: "bg-brand-500/15 text-brand-300", strip: "bg-linear-to-r from-brand-50 via-stone-100 to-paper border-stone-200", chip: "bg-brand-600 text-white", on: "text-ink-900 ring-brand-200 bg-white shadow-sm", hover: "hover:bg-white/70 hover:text-ink-900", face: "bg-linear-to-br from-brand-400 to-ink-800 text-white shadow-brand-600/50", edge: "shadow-[0_3px_0_var(--color-brand-300)]" },
     items: [
       { to: "/integrations", label: "Lead Sources", hint: "JustDial, IndiaMART, Meta & more", icon: Plug, manager: true },
-      { to: "/recovery", label: "Recovery Center", hint: "Restore deleted leads, undo changes", icon: ArchiveRestore, manager: true },
     ],
   },
   {
@@ -204,7 +201,8 @@ export function useCurrentNav(): { group?: Group; item?: Item } {
 
 /** Everything both navigations need: the categories this person may see, where they are, and the counts. */
 export function useNavModel() {
-  const { isManager } = useAuth();
+  const { isManager, user } = useAuth();
+  const mods = user?.org.enabled_modules.join(",");
   const { pathname } = useLocation();
   const queue = useQueue();
   const hr = useHRSummary();
@@ -214,9 +212,11 @@ export function useNavModel() {
   const silent = useSilentCount();
   const hiring = useHiringSummary();
   const dups = useDupStats(30, isManager);
+  const risk = useAtRisk();
 
   const badges: Record<string, number | undefined> = {
     "/queue": queue.data?.length,
+    "/dont-lose": risk.data?.length,
     "/ai-sales": (phone.data?.to_review ?? 0) + (phone.data?.unmatched ?? 0),
     "/whatsapp": wa.data?.unread,
     "/attendance": hr.data?.pending_late_checkins,
@@ -228,8 +228,11 @@ export function useNavModel() {
   };
 
   const groups = useMemo(
-    () => GROUPS.map((g) => ({ ...g, items: g.items.filter((i) => !i.manager || isManager) })).filter((g) => g.items.length),
-    [isManager],
+    () =>
+      GROUPS.map((g) => ({ ...g, ...(g.key === "leads" && !hasModule("calling") ? { label: "Leads", title: "Leads & Deals", blurb: "Everyone you're selling to", icon: Contact } : {}), items: g.items.filter((i) => (!i.manager || isManager) && hasModule(moduleForPage(i.to))) })).filter(
+        (g) => g.items.length,
+      ),
+    [isManager, mods], // eslint-disable-line react-hooks/exhaustive-deps -- mods: the company's switched-on modules
   );
   const current = findCurrent(groups, pathname);
   const total = (g: Group) => g.items.reduce((n, i) => n + (badges[i.to] || 0), 0);
@@ -238,6 +241,7 @@ export function useNavModel() {
 
 export type NavGroup = Group;
 export type NavItem = Item;
+export type NavSection = Section;
 
 export function SideNav({ onNavigate }: { onNavigate?: () => void }) {
   const { groups, current, badges, total, pathname, testMode } = useNavModel();
@@ -295,19 +299,25 @@ export function SideNav({ onNavigate }: { onNavigate?: () => void }) {
           <div className="px-2">
             <p className="flex items-center gap-2 text-[17px] font-bold text-white">
               {open.title}
-              {open.key === "messages" && testMode && (
+              {open.key === "aisupport" && testMode && (
                 <span className="rounded bg-amber-400/15 px-1.5 py-px text-[9px] font-bold text-amber-300">TEST</span>
               )}
             </p>
             <p className="mt-0.5 text-xs text-stone-500">{open.blurb}</p>
           </div>
           <div className="mt-4 space-y-1">
-            {open.items.map((i) => {
+            {open.items.map((i, idx) => {
               const active = current.item === i;
+              const sec = i.section && i.section !== open.items[idx - 1]?.section ? open.sections?.find((s) => s.key === i.section) : undefined;
               const n = badges[i.to];
               return (
+                <div key={i.to}>
+                {sec && (
+                  <p className="mb-1 mt-4 flex items-center gap-1.5 px-2.5 text-[10px] font-bold uppercase tracking-[0.12em] text-stone-500">
+                    <sec.icon className="size-3.5" />{sec.label}
+                  </p>
+                )}
                 <NavLink
-                  key={i.to}
                   to={i.to}
                   end={i.end}
                   onClick={onNavigate}
@@ -325,6 +335,7 @@ export function SideNav({ onNavigate }: { onNavigate?: () => void }) {
                   </span>
                   {!!n && <span className="mt-1 rounded-full bg-brand-500 px-2 py-0.5 text-[10px] font-bold text-ink-950">{n}</span>}
                 </NavLink>
+                </div>
               );
             })}
           </div>

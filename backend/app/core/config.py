@@ -70,6 +70,12 @@ class Settings(BaseSettings):
     # gemini: fast (~2 s per clip) and good with Tamil/Tanglish; audio clips are sent to Google.
     # local_whisper: stays on your server, but needs a GPU to keep up live (CPU is 3-20x slower than real time).
     live_stt_provider: Literal["gemini", "local_whisper"] = "gemini"
+    # Sarvam AI streaming speech-to-text (sarvam.ai). With a key, the live coach streams the call audio continuously
+    # (words in ~1 s, tips within ~1 s) instead of sending 8-second clips. Empty = the clip mode above.
+    sarvam_api_key: str = ""
+    sarvam_model: str = "saaras:v4"
+    sarvam_ws_url: str = "wss://api.sarvam.ai/speech-to-text-realtime/ws"
+    sarvam_inr_per_min: float = 0.49  # what Sarvam charges us, for the owner's AI Spend profit figures
 
     # ---------------- WhatsApp Voice Note Intelligence ----------------
     # Customer voice notes are transcribed, summarised and turned into lead details + a suggested reply.
