@@ -178,7 +178,7 @@ with TestClient(app) as c:
     O = {"Authorization": "Bearer " + c.post("/api/owner/login", json={"email": "boss@qorvex.in", "password": "Owner@12345"}).json()["access_token"]}
     ok(c.get("/api/owner/tickets", headers=P).status_code == 401, "CRM token can't use owner tickets")
     rows = c.get("/api/owner/tickets", headers=O).json()
-    ok(len(rows) == 2 and rows[0]["org_name"] == "Sunrise Realty", "owner sees every company's tickets")
+    ok(len(rows) == 2 and rows[0]["org_name"] == "Qorvex Solution", "owner sees every company's tickets")
     r = c.post(f"/api/owner/tickets/{t2['id']}/replies", headers=O, json={"message": "Added 3 seats to your plan"})
     ok(r.status_code == 201 and r.json()["status"] == "in_progress" and r.json()["replies"][-1]["mine"], "owner reply picks the ticket up")
     r = c.patch(f"/api/owner/tickets/{t2['id']}", headers=O, json={"status": "resolved"})

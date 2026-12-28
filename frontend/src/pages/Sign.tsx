@@ -4,6 +4,7 @@ import { useParams } from "react-router";
 import { CheckCircle2, FileText, Loader2, ShieldCheck, XCircle } from "lucide-react";
 import { SignaturePad } from "@/components/SignaturePad";
 import { cn } from "@/lib/format";
+import { invalidInputCls, validateEmail, validateGstin, validatePhone } from "@/lib/moneyValidation";
 
 interface View {
   status: "sent" | "expired" | "signed";
@@ -70,9 +71,18 @@ export default function Sign() {
     if (signed) document.getElementById("sign-top")?.scrollIntoView({ block: "start" });
   }, [signed]);
 
+  const nameErr = f.name.trim().length > 0 && f.name.trim().length < 2 ? "Enter at least 2 characters" : null;
+  const emailErr = f.email.trim() ? validateEmail(f.email, true) : null;
+  const phoneErr = validatePhone(f.phone);
+  const gstinCheck = validateGstin(f.gstin);
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setFormError(null);
+    if (f.name.trim().length < 2) return setFormError("Please enter your full name (at least 2 characters).");
+    if (emailErr) return setFormError(emailErr);
+    if (phoneErr) return setFormError(phoneErr);
+    if (gstinCheck.error) return setFormError(`GSTIN: ${gstinCheck.error}`);
     if (!signature) return setFormError("Please draw or upload your signature.");
     if (!agree) return setFormError("Please tick the box to agree to the terms.");
     setBusy(true);
@@ -177,12 +187,12 @@ export default function Sign() {
         <form onSubmit={submit} className="card mt-5 space-y-4 p-6 sm:p-8">
           <h2 className="text-lg font-bold text-stone-900">Sign this agreement</h2>
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Your full name *"><input className="input py-2" required minLength={2} maxLength={120} autoComplete="name" value={f.name} onChange={set("name")} /></Field>
+            <Field label="Your full name *" err={nameErr}><input className={cn("input py-2", invalidInputCls(!!nameErr))} required minLength={2} maxLength={120} autoComplete="name" value={f.name} onChange={set("name")} /></Field>
             <Field label="Designation"><input className="input py-2" maxLength={120} placeholder="e.g. Director" value={f.designation} onChange={set("designation")} /></Field>
             <Field label="Company / client name *"><input className="input py-2" required maxLength={200} value={f.company} onChange={set("company")} /></Field>
-            <Field label="Email *"><input type="email" className="input py-2" required maxLength={255} autoComplete="email" value={f.email} onChange={set("email")} /></Field>
-            <Field label="Phone"><input className="input py-2" maxLength={30} autoComplete="tel" value={f.phone} onChange={set("phone")} /></Field>
-            <Field label="GSTIN"><input className="input py-2 uppercase" maxLength={15} value={f.gstin} onChange={set("gstin")} /></Field>
+            <Field label="Email *" err={emailErr}><input type="email" className={cn("input py-2", invalidInputCls(!!emailErr))} required maxLength={255} autoComplete="email" value={f.email} onChange={set("email")} /></Field>
+            <Field label="Phone" err={phoneErr}><input className={cn("input py-2", invalidInputCls(!!phoneErr))} maxLength={30} autoComplete="tel" value={f.phone} onChange={set("phone")} /></Field>
+            <Field label="GSTIN" err={gstinCheck.error} warn={gstinCheck.warning}><input className={cn("input py-2 uppercase", invalidInputCls(!!gstinCheck.error))} maxLength={15} value={f.gstin} onChange={set("gstin")} /></Field>
             <Field label="Address" wide><input className="input py-2" maxLength={500} value={f.address} onChange={set("address")} /></Field>
           </div>
           <div>
@@ -226,11 +236,13 @@ function Row({ k, v, bold }: { k: string; v: string; bold?: boolean }) {
   );
 }
 
-function Field({ label, children, wide }: { label: string; children: React.ReactNode; wide?: boolean }) {
+function Field({ label, children, wide, err, warn }: { label: string; children: React.ReactNode; wide?: boolean; err?: string | null; warn?: string | null }) {
   return (
     <label className={cn("block text-xs", wide && "sm:col-span-2")}>
       <span className="label">{label}</span>
       {children}
+      {err && <span className="mt-1 block text-[11px] text-rose-600">{err}</span>}
+      {!err && warn && <span className="mt-1 block text-[11px] text-amber-700">{warn}</span>}
     </label>
   );
 }

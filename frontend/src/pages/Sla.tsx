@@ -1,8 +1,10 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router";
-import { AlarmClock, FileSignature, Plus, Search, Timer } from "lucide-react";
+import { AlarmClock, CheckCircle2, Clock3, FileSignature, FileText, Plus, Search, Timer } from "lucide-react";
 import { toast } from "sonner";
 import { AgreementEditor, AgreementPanel, AgreementRow } from "@/components/agreements";
+import { Money3DStats } from "@/components/Money3DStats";
+import { GLASS_CARD, GLASS_INPUT } from "@/components/MoneyGlass";
 import { Seg, Tabs, Toggle } from "@/components/hrui";
 import { SignaturePad } from "@/components/SignaturePad";
 import { EmptyState, PageHeader, Spinner, StatTile } from "@/components/ui";
@@ -10,6 +12,7 @@ import { api, errorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { cn, dateTime, relTime } from "@/lib/format";
 import { rupees } from "@/lib/invoices";
+import { findUnknownTags, invalidInputCls } from "@/lib/moneyValidation";
 import {
   lateText,
   useAgreements,
@@ -64,31 +67,30 @@ function AgreementsTab({ params, setParams }: { params: URLSearchParams; setPara
   const list = useAgreements({ status_: status === "all" ? undefined : status, q: q.trim() || undefined });
   const openId = Number(params.get("agreement")) || null;
   const s = summary.data;
-  const tiles: [string, string, string, string][] = [
-    ["Awaiting signature", s ? String(s.awaiting) : "–", "text-amber-700", "sent"],
-    ["Link expired", s ? String(s.expired) : "–", "text-rose-600", "expired"],
-    ["Signed", s ? String(s.signed) : "–", "text-emerald-700", "signed"],
-    ["Signed value", s ? rupees(s.signed_value) : "–", "text-stone-900", "signed"],
-  ];
   return (
     <>
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {tiles.map(([label, value, tone, f]) => (
-          <StatTile key={label} label={label} value={value} tone={tone} onClick={() => setStatus(f)} />
-        ))}
-      </div>
-      <div className="card">
-        <div className="flex flex-wrap items-center gap-3 border-b border-stone-100 px-5 py-3">
+      <Money3DStats
+        title="Agreement pipeline"
+        subtitle="Click any 3D pillar to filter agreements"
+        bars={[
+          { key: "sent", label: "Awaiting signature", value: s?.awaiting ?? 0, displayValue: s ? String(s.awaiting) : "–", color: "#d97706", icon: Clock3, active: status === "sent", onClick: () => setStatus("sent") },
+          { key: "expired", label: "Link expired", value: s?.expired ?? 0, displayValue: s ? String(s.expired) : "–", color: "#e11d48", icon: AlarmClock, active: status === "expired", onClick: () => setStatus("expired") },
+          { key: "signed", label: "Signed", value: s?.signed ?? 0, displayValue: s ? String(s.signed) : "–", color: "#00b484", icon: CheckCircle2, active: status === "signed", onClick: () => setStatus("signed") },
+          { key: "draft", label: `Drafts · ${s ? rupees(s.signed_value) : "–"}`, value: s?.draft ?? 0, displayValue: s ? String(s.draft) : "–", color: "#16171a", icon: FileText, active: status === "draft", onClick: () => setStatus("draft") },
+        ]}
+      />
+      <div className={GLASS_CARD}>
+        <div className="flex flex-wrap items-center gap-3 border-b border-stone-200/60 px-5 py-3">
           <Seg value={status} onChange={setStatus} options={A_FILTERS} />
           <div className="relative ml-auto w-full sm:w-64">
             <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-stone-400" />
-            <input className="input py-2 pl-9" placeholder="Number, client or title" value={q} onChange={(e) => setQ(e.target.value)} />
+            <input className={cn("input py-2 pl-9", GLASS_INPUT)} placeholder="Number, client or title" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
         </div>
         {list.isLoading ? (
           <div className="grid place-items-center py-16"><Spinner /></div>
         ) : list.data?.length ? (
-          <div className="divide-y divide-stone-100">
+          <div className="divide-y divide-stone-200/50">
             {list.data.map((a) => <AgreementRow key={a.id} a={a} onOpen={() => setParams({ agreement: String(a.id) }, { replace: true })} />)}
           </div>
         ) : (
@@ -136,7 +138,18 @@ function ResponseTab() {
         <Tile label="Not answered yet" value={s ? String(s.waiting) : "–"} tone={s?.waiting ? "text-amber-700" : "text-stone-900"} />
       </div>
 
-      <div className="card">
+      <Money3DStats
+        title="Response-time SLA breakdown"
+        subtitle={s ? `${s.responded} of ${s.leads} leads answered · ${s.on_time_pct ?? 0}% on time` : undefined}
+        bars={[
+          { key: "open", label: "Open breaches", value: s?.open ?? 0, displayValue: s ? String(s.open) : "–", color: "#e11d48", icon: AlarmClock, active: kind === "all", onClick: () => setKind("all") },
+          { key: "first", label: "First response", value: s?.open_by_kind.first_response ?? 0, displayValue: s ? String(s.open_by_kind.first_response ?? 0) : "–", color: "#d97706", icon: Timer, active: kind === "first_response", onClick: () => setKind("first_response") },
+          { key: "followup", label: "Follow-up overdue", value: s?.open_by_kind.followup ?? 0, displayValue: s ? String(s.open_by_kind.followup ?? 0) : "–", color: "#4f46e5", icon: Clock3, active: kind === "followup", onClick: () => setKind("followup") },
+          { key: "stage", label: "Stuck in stage", value: s?.open_by_kind.stage ?? 0, displayValue: s ? String(s.open_by_kind.stage ?? 0) : "–", color: "#00b484", icon: CheckCircle2, active: kind === "stage", onClick: () => setKind("stage") },
+        ]}
+      />
+
+      <div className={GLASS_CARD}>
         <div className="flex flex-wrap items-center gap-3 border-b border-stone-100 px-5 py-3">
           <Seg value={state} onChange={setState} options={[["open", `Open${s ? ` · ${s.open}` : ""}`], ["resolved", "Closed"]]} />
           <Seg value={kind} onChange={setKind} options={KIND_FILTERS} />
@@ -300,8 +313,21 @@ function AgreementSettingsForm() {
   }, [q.data?.has_provider_signature, sigVer]);
   if (!f || !q.data) return <div className="card grid place-items-center p-10"><Spinner /></div>;
 
+  const titleErr = !f.default_title.trim() ? "Required" : null;
+  const validityErr = f.validity_months < 0 || f.validity_months > 120 || Number.isNaN(f.validity_months) ? "0–120 months" : null;
+  const linkDaysErr = f.link_days < 1 || f.link_days > 60 || Number.isNaN(f.link_days) ? "1–60 days" : null;
+  const gstRateErr = f.gst_rate < 0 || f.gst_rate > 100 || Number.isNaN(f.gst_rate) ? "0–100%" : null;
+  const advErr = f.advance_value < 0 || Number.isNaN(f.advance_value)
+    ? "Can't be negative"
+    : f.advance_type === "percent" && f.advance_value > 100
+      ? "0–100%"
+      : null;
+  const unknownTags = findUnknownTags(f.default_body, q.data.tags);
+  const hasErr = !!(titleErr || validityErr || linkDaysErr || gstRateErr || advErr);
+
   const submit = async (e: FormEvent, removeSig = false) => {
     e.preventDefault();
+    if (hasErr) return toast.error("Fix the highlighted agreement settings");
     setSaving(true);
     try {
       const out = (await api.put<AgreementSettings>("/api/agreements/settings", { ...f, provider_signature: removeSig ? "" : changingSig && sig ? sig : null })).data;
@@ -319,20 +345,23 @@ function AgreementSettingsForm() {
   const num = (k: keyof Form) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: Number(e.target.value) });
 
   return (
-    <form onSubmit={submit} className="card space-y-4 p-5">
+    <form onSubmit={submit} className={cn(GLASS_CARD, "space-y-4 p-5")}>
       <h3 className="text-sm font-bold text-stone-900">Agreements</h3>
       <div className="grid grid-cols-2 gap-3">
         <label className="col-span-2 text-xs">
           <span className="label">Default title</span>
-          <input className="input py-2" maxLength={200} value={f.default_title} onChange={(e) => setF({ ...f, default_title: e.target.value })} />
+          <input className={cn("input py-2", invalidInputCls(!!titleErr))} maxLength={200} value={f.default_title} onChange={(e) => setF({ ...f, default_title: e.target.value })} />
+          {titleErr && <span className="mt-1 block text-[11px] text-rose-600">{titleErr}</span>}
         </label>
         <label className="text-xs">
           <span className="label">Agreement runs for (months)</span>
-          <input type="number" min={0} max={120} className="input py-2" value={f.validity_months} onChange={num("validity_months")} />
+          <input type="number" min={0} max={120} className={cn("input py-2", invalidInputCls(!!validityErr))} value={f.validity_months} onChange={num("validity_months")} />
+          {validityErr && <span className="mt-1 block text-[11px] text-rose-600">{validityErr}</span>}
         </label>
         <label className="text-xs">
           <span className="label">Signing link valid for (days)</span>
-          <input type="number" min={1} max={60} className="input py-2" value={f.link_days} onChange={num("link_days")} />
+          <input type="number" min={1} max={60} className={cn("input py-2", invalidInputCls(!!linkDaysErr))} value={f.link_days} onChange={num("link_days")} />
+          {linkDaysErr && <span className="mt-1 block text-[11px] text-rose-600">{linkDaysErr}</span>}
         </label>
         <label className="text-xs">
           <span className="label">GST</span>
@@ -342,7 +371,8 @@ function AgreementSettingsForm() {
         </label>
         <label className="text-xs">
           <span className="label">GST rate %</span>
-          <input type="number" min={0} max={100} step="any" className="input py-2" value={f.gst_rate} onChange={num("gst_rate")} />
+          <input type="number" min={0} max={100} step="any" className={cn("input py-2", invalidInputCls(!!gstRateErr))} value={f.gst_rate} onChange={num("gst_rate")} />
+          {gstRateErr && <span className="mt-1 block text-[11px] text-rose-600">{gstRateErr}</span>}
         </label>
         <label className="text-xs">
           <span className="label">Advance</span>
@@ -352,7 +382,8 @@ function AgreementSettingsForm() {
         </label>
         <label className="text-xs">
           <span className="label">{f.advance_type === "percent" ? "Advance %" : "Advance ₹"}</span>
-          <input type="number" min={0} step="any" className="input py-2" value={f.advance_value} onChange={num("advance_value")} />
+          <input type="number" min={0} step="any" className={cn("input py-2", invalidInputCls(!!advErr))} value={f.advance_value} onChange={num("advance_value")} />
+          {advErr && <span className="mt-1 block text-[11px] text-rose-600">{advErr}</span>}
         </label>
         <label className="text-xs">
           <span className="label">When the client signs</span>
@@ -386,9 +417,14 @@ function AgreementSettingsForm() {
       <label className="block text-xs">
         <span className="label">Default terms (new agreements start with this)</span>
         <textarea className="input min-h-56 font-mono text-[12.5px]" maxLength={30000} value={f.default_body} onChange={(e) => setF({ ...f, default_body: e.target.value })} />
+        {unknownTags.length > 0 && (
+          <span className="mt-1 block text-[11px] text-amber-700">
+            Unknown tag{unknownTags.length > 1 ? "s" : ""}: {unknownTags.map((t) => `{{${t}}}`).join(", ")}
+          </span>
+        )}
         <span className="mt-1 block text-[11px] text-stone-400">“# ” starts a heading, “- ” a bullet. Tags like {"{{client.name}}"} and {"{{agreement.total}}"} are filled in.</span>
       </label>
-      <div className="flex justify-end"><button className="btn-primary" disabled={saving}>{saving ? "Saving…" : "Save agreement settings"}</button></div>
+      <div className="flex justify-end"><button className="btn-primary" disabled={saving || hasErr}>{saving ? "Saving…" : "Save agreement settings"}</button></div>
     </form>
   );
 }

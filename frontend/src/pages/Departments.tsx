@@ -1,32 +1,42 @@
 import { useState } from "react";
 import { Link, Navigate, useParams } from "react-router";
-import { ArrowLeft, Building2, Check, Pencil, Plus, Search, Trash2, X } from "lucide-react";
+import { ArrowLeft, Building2, Check, LayoutGrid, List, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
-import { Stat } from "@/components/hrui";
+import { Seg, Stat } from "@/components/hrui";
+import { GLASS_CARD, GLASS_INPUT, STUDIO_INPUT } from "@/components/MoneyGlass";
+import { DepartmentBentoGrid, PeopleStage } from "@/components/PeopleVisuals";
 import { Avatar, EmptyState, Modal, PageHeader, PageLoader, Spinner } from "@/components/ui";
 import { api, errorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/format";
 import { fmtDate, useDepartment, useDepartments, useEmployees, useHRMutation, type Department } from "@/lib/hr";
+import { invalidInputCls } from "@/lib/moneyValidation";
 import { ROLE_LABEL, ROLE_STYLE, TodayDot } from "./Team";
 
 function NewDepartment({ onClose }: { onClose: () => void }) {
   const people = (useEmployees().data ?? []).filter((p) => p.is_active);
+  const deps = useDepartments().data ?? [];
   const [name, setName] = useState("");
   const [head, setHead] = useState("");
+  const dup = !!name.trim() && deps.some((d) => d.name.toLowerCase() === name.trim().toLowerCase());
   const save = useHRMutation(async () => api.post("/api/hr/departments", { name: name.trim(), head_id: head ? Number(head) : null }));
   return (
     <form
       className="space-y-4"
       onSubmit={(e) => {
         e.preventDefault();
+        if (dup) return toast.error("A department with this name already exists");
         save.mutateAsync().then(() => { toast.success("Department added"); onClose(); }, (er) => toast.error(errorMessage(er)));
       }}
     >
-      <div><label className="label" htmlFor="d-name">Name</label><input id="d-name" className="input" required maxLength={100} value={name} onChange={(e) => setName(e.target.value)} placeholder="Telecalling" autoFocus /></div>
+      <div>
+        <label className="label" htmlFor="d-name">Name</label>
+        <input id="d-name" className={cn(STUDIO_INPUT, invalidInputCls(dup))} required maxLength={100} value={name} onChange={(e) => setName(e.target.value)} placeholder="Telecalling" autoFocus />
+        {dup && <span className="mt-1 block text-[11px] text-rose-600">Already exists</span>}
+      </div>
       <div>
         <label className="label" htmlFor="d-head">Department head</label>
-        <select id="d-head" className="input" value={head} onChange={(e) => setHead(e.target.value)}>
+        <select id="d-head" className={STUDIO_INPUT} value={head} onChange={(e) => setHead(e.target.value)}>
           <option value="">Not set</option>
           {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>
@@ -34,7 +44,7 @@ function NewDepartment({ onClose }: { onClose: () => void }) {
       </div>
       <div className="flex justify-end gap-2">
         <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
-        <button className="btn-primary" disabled={save.isPending}>{save.isPending && <Spinner className="size-4 text-white" />} Add department</button>
+        <button className="btn-primary" disabled={save.isPending || dup}>{save.isPending && <Spinner className="size-4 text-white" />} Add department</button>
       </div>
     </form>
   );
@@ -100,26 +110,50 @@ function Row({ d }: { d: Department }) {
 export default function DepartmentsPage() {
   const { isManager } = useAuth();
   const deps = useDepartments();
+  const emps = useEmployees();
   const [q, setQ] = useState("");
+  const [view, setView] = useState<"grid" | "table">("grid");
   const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<Department | null>(null);
+  const del = useHRMutation(async (id: number) => api.delete(`/api/hr/departments/${id}`));
   if (!isManager) return <Navigate to="/" replace />;
-  const list = (deps.data ?? []).filter((d) => !q || `${d.name} ${d.head_name ?? ""}`.toLowerCase().includes(q.toLowerCase()));
+  const allDeps = deps.data ?? [];
+  const list = allDeps.filter((d) => !q || `${d.name} ${d.head_name ?? ""}`.toLowerCase().includes(q.toLowerCase()));
   return (
-    <div className="animate-fade-in">
+    <PeopleStage className="animate-fade-in space-y-5">
       <PageHeader
         title="Departments"
         subtitle="Group people into teams like Sales, Telecalling or Operations."
         actions={<button className="btn-primary" onClick={() => setAdding(true)}><Plus className="size-4" /> Add department</button>}
       />
-      <div className="relative mb-4 w-full sm:w-72">
-        <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-stone-400" />
-        <input className="input py-2 pl-9" placeholder="Search departments" value={q} onChange={(e) => setQ(e.target.value)} />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="relative w-full sm:w-72">
+          <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-stone-400" />
+          <input className={cn("input py-2 pl-9", GLASS_INPUT)} placeholder="Search departments" value={q} onChange={(e) => setQ(e.target.value)} />
+        </div>
+        <Seg
+          value={view}
+          onChange={setView}
+          options={[
+            ["grid", <span key="g" className="inline-flex items-center gap-1"><LayoutGrid className="size-3.5" /> Cards</span> as unknown as string],
+            ["table", <span key="t" className="inline-flex items-center gap-1"><List className="size-3.5" /> Table</span> as unknown as string],
+          ]}
+        />
       </div>
-      <div className="card overflow-hidden">
-        {deps.isLoading ? <PageLoader /> : !deps.data?.length ? (
-          <EmptyState icon={<Building2 className="size-6" />} title="No departments yet" hint="Add your first department to group people." />
-        ) : (
-          <div className="overflow-x-auto">
+      {deps.isLoading ? (
+        <PageLoader />
+      ) : !deps.data?.length ? (
+        <div className={GLASS_CARD}><EmptyState icon={<Building2 className="size-6" />} title="No departments yet" hint="Add your first department to group people." /></div>
+      ) : view === "grid" ? (
+        <DepartmentBentoGrid
+          departments={list}
+          employees={emps.data ?? []}
+          onEdit={(d) => setEditing(d)}
+          onDelete={(d) => confirm(`Delete ${d.name}?`) && del.mutateAsync(d.id).then(() => toast.success("Department deleted"), (e) => toast.error(errorMessage(e)))}
+        />
+      ) : (
+      <div className={cn(GLASS_CARD, "overflow-hidden")}>
+        <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-stone-200 bg-stone-50 text-left text-[11px] font-semibold uppercase tracking-wider text-stone-500">
@@ -136,12 +170,44 @@ export default function DepartmentsPage() {
               </tbody>
             </table>
           </div>
-        )}
       </div>
+      )}
       <Modal open={adding} onClose={() => setAdding(false)} title="Add department">
         {adding && <NewDepartment onClose={() => setAdding(false)} />}
       </Modal>
-    </div>
+      <Modal open={!!editing} onClose={() => setEditing(null)} title={editing ? `Edit ${editing.name}` : "Edit department"}>
+        {editing && <EditDepartmentModal dep={editing} onClose={() => setEditing(null)} />}
+      </Modal>
+    </PeopleStage>
+  );
+}
+
+function EditDepartmentModal({ dep, onClose }: { dep: Department; onClose: () => void }) {
+  const people = (useEmployees().data ?? []).filter((p) => p.is_active);
+  const [name, setName] = useState(dep.name);
+  const [head, setHead] = useState(dep.head_id ? String(dep.head_id) : "");
+  const save = useHRMutation(async () => api.patch(`/api/hr/departments/${dep.id}`, { name: name.trim(), head_id: head ? Number(head) : null }));
+  return (
+    <form
+      className="space-y-4"
+      onSubmit={(e) => {
+        e.preventDefault();
+        save.mutateAsync().then(() => { toast.success("Department updated"); onClose(); }, (er) => toast.error(errorMessage(er)));
+      }}
+    >
+      <div><label className="label">Name</label><input className={STUDIO_INPUT} required maxLength={100} value={name} onChange={(e) => setName(e.target.value)} autoFocus /></div>
+      <div>
+        <label className="label">Department head</label>
+        <select className={STUDIO_INPUT} value={head} onChange={(e) => setHead(e.target.value)}>
+          <option value="">Not set</option>
+          {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+        </select>
+      </div>
+      <div className="flex justify-end gap-2">
+        <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
+        <button className="btn-primary" disabled={save.isPending || !name.trim()}>Save</button>
+      </div>
+    </form>
   );
 }
 

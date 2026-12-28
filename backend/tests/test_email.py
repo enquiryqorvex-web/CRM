@@ -86,7 +86,7 @@ with TestClient(app) as c:
         ok(decrypt(db.query(Organization).first().email_settings["password_enc"]) == "app-pass-1234", "blank password keeps the saved one")
     ok(c.get("/api/email/settings", headers=P).status_code == 403, "rep can't read settings")
     r = c.post("/api/email/settings/test", headers=A, json={})
-    ok(r.status_code == 200 and sent[-1][1]["To"] == "admin@qorvex.demo" and "Sunrise Realty" in sent[-1][1]["Subject"], "test email to the admin")
+    ok(r.status_code == 200 and sent[-1][1]["To"] == "admin@qorvex.demo" and "Qorvex Solution" in sent[-1][1]["Subject"], "test email to the admin")
     fail_next.append(1)
     r = c.post("/api/email/settings/test", headers=A, json={})
     ok(r.status_code == 400 and "app password" in r.json()["detail"], "SMTP failure shown clearly")
@@ -111,7 +111,7 @@ with TestClient(app) as c:
 
     # ---- preview
     pv = c.post("/api/email/preview", headers=P, json={"subject": body["subject"], "body": body["body"]}).json()
-    ok(pv["sample"] and pv["subject"] == "Hello Priya from Sunrise Realty", "preview with sample data")
+    ok(pv["sample"] and pv["subject"] == "Hello Priya from Qorvex Solution", "preview with sample data")
     pv = c.post("/api/email/preview", headers=P, json={"subject": body["subject"], "body": body["body"], "lead_id": lead_id}).json()
     ok("Arjun &lt;b&gt;Nair&lt;/b&gt;" in pv["html"] and "3 BHK &amp; garden" in pv["html"] and '<a href="https://sunrise.in">' in pv["html"], "lead values are escaped; links clickable")
     ok(c.post("/api/email/preview", headers=P, json={"subject": "x", "body": "y", "lead_id": other_id}).status_code == 404, "can't preview with someone else's lead")
@@ -127,7 +127,7 @@ with TestClient(app) as c:
     html = msg.get_body(("html",)).get_content()
     ok(msg["To"] == "arjun@example.com" and msg["Cc"] == "boss@sunrise.in" and msg["Reply-To"] == "priya@qorvex.demo" and msg["From"] == "Sunrise Sales <sales@sunrise.in>",
        "headers: to, cc, reply-to the rep, from the company")
-    ok(msg["Subject"] == "Hi Arjun" and "&lt;b&gt;" in html and "Sunrise Realty" in html, "subject rendered, body escaped and branded")
+    ok(msg["Subject"] == "Hi Arjun" and "&lt;b&gt;" in html and "Qorvex Solution" in html, "subject rendered, body escaped and branded")
     with SessionLocal() as db:
         act = db.query(Activity).filter_by(lead_id=lead_id, type="email").order_by(Activity.id.desc()).first()
         ok(act and "Hi Arjun" in act.content, "email logged on the lead timeline")

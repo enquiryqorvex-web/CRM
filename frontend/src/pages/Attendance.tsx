@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { CheckInButton } from "@/components/CheckInButton";
 import { LateApprovals, LateBanner } from "@/components/LateApprovals";
 import { MonthPicker, Punch, Seg, Stat, StatusPill, Tabs, TimelineBar, TimelineList } from "@/components/hrui";
+import { FLOAT_GLASS } from "@/components/PeopleVisuals";
 import { Avatar, EmptyState, Modal, PageHeader, PageLoader } from "@/components/ui";
 import { api, errorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -96,7 +97,7 @@ function Dashboard({ d }: { d: MyDay }) {
     <div className="space-y-5">
       <PreviousDayBanner d={d} />
       <LateBanner d={d} />
-      <div className="card grid gap-6 p-5 lg:grid-cols-[1fr_auto]">
+      <div className={cn(FLOAT_GLASS, "grid gap-6 p-5 lg:grid-cols-[1fr_auto]")}>
         <div>
           <p className="text-xs font-semibold uppercase tracking-wider text-stone-400">{fmtDate(d.today, { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</p>
           <LiveClock />

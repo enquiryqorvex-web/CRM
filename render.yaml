@@ -27,6 +27,9 @@ services:
         value: gemini
       - key: GEMINI_API_KEY
         sync: false
+      # Live Call Coach real-time mode (optional: without it the coach uses 8-second clips)
+      - key: SARVAM_API_KEY
+        sync: false
       - key: SKIP_SCHEMA_CHECK
         value: false
       - key: WA_WORKER_IDLE_SECONDS

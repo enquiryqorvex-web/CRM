@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Navigate } from "react-router";
 import { useQuery } from "@tanstack/react-query";
-import { Camera, ChevronLeft, ChevronRight, Coffee, Eye, Maximize2, MonitorOff, MonitorUp, Moon, Plus, Search, ShieldOff, UserX, Users, Wifi } from "lucide-react";
+import { Camera, ChevronLeft, ChevronRight, Eye, Maximize2, MonitorOff, MonitorUp, Moon, Plus, Search, ShieldOff, Wifi } from "lucide-react";
 import { Room, RoomEvent, Track, type RemoteTrack } from "livekit-client";
 import { toast } from "sonner";
-import { Seg, Stat, Tabs } from "@/components/hrui";
+import { Seg, Tabs } from "@/components/hrui";
+import { GLASS_CARD, GLASS_INPUT } from "@/components/MoneyGlass";
+import { PeopleStage } from "@/components/PeopleVisuals";
 import { Avatar, EmptyState, Modal, PageHeader, PageLoader, Spinner } from "@/components/ui";
 import { api, errorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -170,11 +172,11 @@ function LiveTab({ today }: { today: string }) {
   const openRow = open ? r?.rows.find((x) => x.user_id === open.user_id) ?? open : null;
 
   return (
-    <div className="space-y-5">
+    <PeopleStage className="space-y-5">
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative w-full sm:w-64">
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-stone-400" />
-          <input className="input py-2 pl-9" placeholder="Search employee" value={q} onChange={(e) => { setQ(e.target.value); setPage(0); }} />
+          <input className={cn("input py-2 pl-9", GLASS_INPUT)} placeholder="Search employee" value={q} onChange={(e) => { setQ(e.target.value); setPage(0); }} />
         </div>
         <select className="input w-auto py-2" value={status} onChange={(e) => { setStatus(e.target.value as LiveStatus | ""); setPage(0); }} aria-label="Status">
           <option value="">All statuses</option>
@@ -194,14 +196,32 @@ function LiveTab({ today }: { today: string }) {
       {r && r.enabled && !r.livekit_configured && <div className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800">The streaming server isn't set up. Add the LiveKit keys to the backend .env and restart it.</div>}
 
       {k && (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-7">
-          <Stat label="Total team" value={k.total} icon={<Users className="size-3.5" />} />
-          <Stat label="Present today" value={k.present} />
-          <Stat label="Logged in" value={k.logged_in} icon={<span className="size-2 rounded-full bg-emerald-500" />} />
-          <Stat label="Absent today" value={k.absent} tone={k.absent ? "text-rose-600" : undefined} icon={<UserX className="size-3.5" />} />
-          <Stat label="On leave" value={k.on_leave} />
-          <Stat label="Break / away" value={k.break_offline} icon={<Coffee className="size-3.5" />} />
-          <Stat label="Not sharing" value={k.not_monitored} tone={k.not_monitored ? "text-rose-600" : undefined} icon={<MonitorOff className="size-3.5" />} />
+        <div className="flex flex-wrap items-center gap-2 rounded-3xl bg-qorvex px-5 py-3.5 text-white shadow-[0_18px_45px_-18px_rgb(3_45_35/0.5)]">
+          <span className="mr-2 inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-brand-200">
+            <span className="size-2 animate-pulse rounded-full bg-brand-400" />
+            Workforce Command
+          </span>
+          {([
+            ["", "All", k.total, "bg-white/10 text-white"],
+            ["live", "Present", k.present, "bg-brand-500/20 text-brand-200"],
+            ["break", "Break / away", k.break_offline, "bg-amber-500/20 text-amber-200"],
+            ["awaiting", "Not sharing", k.not_monitored, "bg-indigo-500/20 text-indigo-200"],
+            ["absent", "Absent", k.absent, "bg-rose-500/20 text-rose-200"],
+            ["leave", "On leave", k.on_leave, "bg-sky-500/20 text-sky-200"],
+          ] as [LiveStatus | "", string, number, string][]).map(([key, label, val, tone]) => (
+            <button
+              key={label}
+              type="button"
+              onClick={() => { setStatus((s) => (s === key ? "" : key)); setPage(0); }}
+              className={cn(
+                "inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-semibold transition",
+                status === key ? "bg-white text-ink-950 shadow-sm" : cn(tone, "hover:bg-white/20"),
+              )}
+            >
+              <span>{label}</span>
+              <span className="font-bold tabular-nums">{val}</span>
+            </button>
+          ))}
         </div>
       )}
 
@@ -229,7 +249,7 @@ function LiveTab({ today }: { today: string }) {
             </div>
           )}
 
-          <div className="card overflow-hidden">
+          <div className={cn(GLASS_CARD, "overflow-hidden")}>
             <div className="border-b border-stone-100 px-5 py-3 text-sm font-bold text-stone-900">{isToday ? "Everyone else" : "Team on this day"}</div>
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
@@ -290,7 +310,7 @@ function LiveTab({ today }: { today: string }) {
           </div>
         )}
       </Modal>
-    </div>
+    </PeopleStage>
   );
 }
 

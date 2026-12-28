@@ -16,7 +16,7 @@ from fpdf import FPDF
 from PIL import Image, UnidentifiedImageError
 
 from app.invoices.calc import inr, money
-from app.invoices.pdf import BRAND, INK, LINE, MUTED, _d, _t
+from app.invoices.pdf import BRAND, BRAND_DARK, BRAND_SOFT, CHARCOAL, DARK, INK, LINE, MUTED, WHITE, ZEBRA, _d, _t, qorvex_logo_png
 
 ZERO = Decimal(0)
 
@@ -179,97 +179,199 @@ def clean_signature(data_url: str) -> bytes:
 # ---------------------------------------------------------------- PDF
 class _Doc(FPDF):
     footer_text = ""
+    contact_phone = ""
+    contact_addr = ""
+    contact_email = ""
 
     def footer(self):
-        self.set_y(-12)
+        self.set_y(-21)
+        self.set_draw_color(*LINE)
+        self.set_line_width(0.25)
+        self.line(16, self.get_y(), self.w - 16, self.get_y())
+        self.set_y(-19)
+        w = (self.w - 32) / 3
         self.set_font("helvetica", "", 7)
-        self.set_text_color(*MUTED)
-        self.cell(0, 5, _t(f"{self.footer_text}   Page {self.page_no()}/{{nb}}"), align="C")
+        self.set_text_color(*CHARCOAL)
+        self.set_x(16)
+        self.cell(w, 4.5, _t(self.contact_phone or " "), align="L")
+        self.cell(w, 4.5, _t(self.contact_addr or " "), align="C")
+        self.cell(w, 4.5, _t(self.contact_email or " "), align="R")
+
+        self.set_fill_color(*BRAND)
+        self.rect(0, self.h - 9.5, self.w, 1.2, "F")
+        self.set_fill_color(*INK)
+        self.rect(0, self.h - 8.3, self.w, 8.3, "F")
+        self.set_y(-6.8)
+        self.set_font("helvetica", "", 6.8)
+        self.set_text_color(190, 195, 192)
+        self.cell(0, 4, _t(f"{self.footer_text}   |   Page {self.page_no()}/{{nb}}"), align="C")
 
 
 def build_pdf(a, seller: dict, org_name: str, provider_signature: bytes | None = None, provider_name: str | None = None) -> bytes:
     ctx = context(a, org_name, seller)
+    company = ctx["company.name"]
     pdf = _Doc(format="A4")
     pdf.footer_text = f"Agreement {a.number}" + (" - signed electronically" if a.signed_at else "")
+    pdf.contact_phone = seller.get("phone") or ""
+    addr_parts = [seller.get("address"), ", ".join(x for x in (seller.get("state"), seller.get("pincode")) if x)]
+    pdf.contact_addr = " · ".join(x for x in addr_parts if x)[:55]
+    pdf.contact_email = seller.get("email") or (f"GSTIN: {seller['gstin']}" if seller.get("gstin") else "")
     pdf.alias_nb_pages()
-    pdf.set_auto_page_break(True, margin=18)
+    pdf.set_auto_page_break(True, margin=24)
     pdf.set_margins(16, 14, 16)
     pdf.add_page()
     W = pdf.w - 32
-    company = ctx["company.name"]
 
-    # header
-    pdf.set_text_color(*INK)
-    pdf.set_font("helvetica", "B", 14)
-    pdf.cell(W * 0.6, 7, _t(company))
-    pdf.set_font("helvetica", "", 8.5)
-    pdf.set_text_color(*MUTED)
-    pdf.cell(W * 0.4, 7, _t(f"No. {a.number}"), align="R", new_x="LMARGIN", new_y="NEXT")
-    for ln in (seller.get("address"), f"GSTIN: {seller['gstin']}" if seller.get("gstin") else None):
-        if ln:
-            pdf.multi_cell(W * 0.6, 4.2, _t(ln), new_x="LMARGIN", new_y="NEXT")
-    pdf.ln(2)
-    pdf.set_draw_color(*BRAND)
-    pdf.set_line_width(0.6)
-    pdf.line(16, pdf.get_y(), 16 + W, pdf.get_y())
-    pdf.ln(6)
-    pdf.set_text_color(*INK)
-    pdf.set_font("helvetica", "B", 16)
-    pdf.multi_cell(W, 8, _t(a.title or "Service Level Agreement"), align="C", new_x="LMARGIN", new_y="NEXT")
-    pdf.set_font("helvetica", "", 9)
-    pdf.set_text_color(*MUTED)
-    period = f"Effective {_d(a.effective_date)}" + (f" until {_d(a.expiry_date)}" if a.expiry_date else "")
-    pdf.cell(W, 5, _t(period), align="C", new_x="LMARGIN", new_y="NEXT")
-    pdf.ln(5)
+    # ---- Full-bleed dark-jade Hero Header
+    pdf.set_fill_color(*INK)
+    pdf.rect(0, 0, pdf.w, 34, "F")
+    pdf.set_fill_color(*BRAND_DARK)
+    pdf.polygon([(pdf.w - 74, 0), (pdf.w, 0), (pdf.w, 34), (pdf.w - 92, 34)], style="F")
+    pdf.set_fill_color(*BRAND)
+    pdf.rect(0, 32.4, pdf.w, 1.6, "F")
 
-    # parties
-    pdf.set_text_color(*INK)
-    pdf.set_font("helvetica", "", 9.5)
-    client = a.client_name + (f", {a.client_address}" if a.client_address else "") + (f" (GSTIN {a.client_gstin})" if a.client_gstin else "")
-    pdf.multi_cell(W, 5, _t(f"This agreement is between {company} (\"the Provider\") and {client} (\"the Client\")."), new_x="LMARGIN", new_y="NEXT")
-    pdf.ln(4)
+    pdf.image(io.BytesIO(qorvex_logo_png()), x=16, y=7.5, w=17, h=17)
 
-    # services
-    pdf.set_fill_color(245, 245, 244)
-    pdf.set_font("helvetica", "B", 8.5)
-    pdf.set_text_color(*MUTED)
-    pdf.cell(W * 0.08, 7, "#", align="C", fill=True)
-    pdf.cell(W * 0.67, 7, "Service / deliverable", fill=True)
-    pdf.cell(W * 0.25, 7, "Amount" + (" (incl. GST)" if a.gst_mode == "inclusive" else ""), align="R", fill=True, new_x="LMARGIN", new_y="NEXT")
+    pdf.set_xy(37, 8.5)
+    pdf.set_font("helvetica", "B", 15)
+    pdf.set_text_color(*WHITE)
+    pdf.cell(W * 0.50, 7, _t(company[:34]), new_x="LMARGIN", new_y="NEXT")
+    pdf.set_x(37)
+    pdf.set_font("helvetica", "", 7.8)
+    pdf.set_text_color(175, 225, 208)
+    pdf.cell(W * 0.50, 5, _t((a.title or "SERVICE LEVEL AGREEMENT")[:45]))
+
+    pdf.set_xy(16 + W * 0.54, 7.5)
+    pdf.set_font("helvetica", "B", 19)
+    pdf.set_text_color(*WHITE)
+    pdf.cell(W * 0.46, 8, "AGREEMENT", align="R", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_x(16 + W * 0.54)
+    pdf.set_font("helvetica", "B", 9.5)
+    pdf.set_text_color(*BRAND_SOFT)
+    pdf.cell(W * 0.46, 6, _t(f"# {a.number}"), align="R")
+
+    # ---- Two-Card Parties & Contract Block
+    y_cards = 40
+    card_w = (W - 5) / 2
+    card_h = 30
+
+    pdf.set_fill_color(*ZEBRA)
+    pdf.rect(16, y_cards, card_w, card_h, "F")
+    pdf.set_fill_color(*BRAND)
+    pdf.rect(16, y_cards, 1.5, card_h, "F")
+    pdf.set_xy(20.5, y_cards + 3.5)
+    pdf.set_font("helvetica", "B", 7.2)
+    pdf.set_text_color(*BRAND_DARK)
+    pdf.cell(card_w - 7, 4, "PREPARED FOR", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_x(20.5)
+    pdf.set_font("helvetica", "B", 11)
     pdf.set_text_color(*INK)
-    pdf.set_draw_color(*LINE)
-    pdf.set_line_width(0.2)
-    pdf.set_font("helvetica", "", 9)
+    pdf.multi_cell(card_w - 7, 5, _t(a.client_name), new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font("helvetica", "", 8)
+    pdf.set_text_color(*CHARCOAL)
+    if a.client_address:
+        pdf.set_x(20.5)
+        pdf.multi_cell(card_w - 7, 4, _t(a.client_address), new_x="LMARGIN", new_y="NEXT")
+    if a.client_gstin:
+        pdf.set_x(20.5)
+        pdf.set_font("helvetica", "B", 7.8)
+        pdf.set_text_color(*BRAND_DARK)
+        pdf.cell(card_w - 7, 4.3, _t(f"GSTIN: {a.client_gstin}"), new_x="LMARGIN", new_y="NEXT")
+
+    rx = 16 + card_w + 5
+    pdf.set_fill_color(*BRAND_SOFT)
+    pdf.rect(rx, y_cards, card_w, card_h, "F")
+    pdf.set_fill_color(*DARK)
+    pdf.rect(rx, y_cards, 1.5, card_h, "F")
+    pdf.set_xy(rx + 4.5, y_cards + 3.5)
+    pdf.set_font("helvetica", "B", 7.2)
+    pdf.set_text_color(*BRAND_DARK)
+    pdf.cell(card_w - 7, 4, "CONTRACT DETAILS", new_x="LMARGIN", new_y="NEXT")
+    for k, v in [
+        ("Effective", _d(a.effective_date)),
+        ("Valid Until", _d(a.expiry_date) if a.expiry_date else "Open-ended"),
+        ("Status", "Signed" if a.signed_at else "Pending Signature"),
+    ]:
+        pdf.set_x(rx + 4.5)
+        pdf.set_font("helvetica", "", 7.8)
+        pdf.set_text_color(*MUTED)
+        pdf.cell(22, 4.5, _t(k))
+        pdf.set_font("helvetica", "B", 8)
+        pdf.set_text_color(*INK)
+        pdf.cell(card_w - 28, 4.5, _t(v), align="R", new_x="LMARGIN", new_y="NEXT")
+
+    pdf.set_y(y_cards + card_h + 6)
+
+    # ---- Dark-ink table header + zebra deliverables
+    def draw_table_header():
+        pdf.set_fill_color(*INK)
+        pdf.set_text_color(*WHITE)
+        pdf.set_font("helvetica", "B", 7.8)
+        pdf.cell(W * 0.08, 8, "#", align="C", fill=True)
+        pdf.cell(W * 0.67, 8, "SERVICE / DELIVERABLE", fill=True)
+        pdf.cell(W * 0.25, 8, "AMOUNT" + (" (INCL. GST)" if a.gst_mode == "inclusive" else ""), align="R", fill=True, new_x="LMARGIN", new_y="NEXT")
+
+    draw_table_header()
+    pdf.set_font("helvetica", "", 8.8)
     for i, s in enumerate(a.services or [], 1):
         lines = pdf.multi_cell(W * 0.67, 4.6, _t(s.get("description")), dry_run=True, output="LINES")
-        h = max(7, 4.6 * len(lines) + 2.4)
+        h = max(8, 4.6 * len(lines) + 3)
         if pdf.get_y() + h > pdf.page_break_trigger:
             pdf.add_page()
+            draw_table_header()
         y0 = pdf.get_y()
-        pdf.set_xy(16, y0 + 1.2)
-        pdf.cell(W * 0.08, 4.6, str(i), align="C")
-        pdf.set_xy(16 + W * 0.08, y0 + 1.2)
+        if i % 2 == 0:
+            pdf.set_fill_color(*ZEBRA)
+            pdf.rect(16, y0, W, h, "F")
+        pdf.set_text_color(*INK)
+        pdf.set_xy(16, y0 + 1.5)
+        pdf.cell(W * 0.08, 4.6, f"{i:02d}", align="C")
+        pdf.set_xy(16 + W * 0.08, y0 + 1.5)
         pdf.multi_cell(W * 0.67, 4.6, _t(s.get("description")))
-        pdf.set_xy(16 + W * 0.75, y0 + 1.2)
+        pdf.set_xy(16 + W * 0.75, y0 + 1.5)
         pdf.cell(W * 0.25, 4.6, "Rs. " + inr(s.get("amount") or 0), align="R")
         pdf.set_y(y0 + h)
-        pdf.line(16, pdf.get_y(), 16 + W, pdf.get_y())
-    pdf.ln(2)
+
+    # ---- Advance callout (left) + Total bar (right)
+    pdf.ln(4)
+    y_sum = pdf.get_y()
+    if money(a.advance_amount) > 0:
+        pdf.set_xy(16, y_sum)
+        pdf.set_font("helvetica", "B", 7.8)
+        pdf.set_text_color(*MUTED)
+        pdf.cell(W * 0.45, 4, "ADVANCE ON SIGNING", new_x="LMARGIN", new_y="NEXT")
+        pdf.set_font("helvetica", "B", 15)
+        pdf.set_text_color(*INK)
+        pdf.cell(W * 0.45, 7, _t(f"Rs. {inr(a.advance_amount)}"), new_x="LMARGIN", new_y="NEXT")
+        pdf.set_draw_color(*BRAND)
+        pdf.set_line_width(0.7)
+        pdf.line(16, pdf.get_y() + 0.5, 16 + 42, pdf.get_y() + 0.5)
+    left_sum_end = pdf.get_y()
+
     rows = []
     if a.gst_mode != "none" and money(a.tax) > 0:
         rows += [("Value before GST", a.subtotal), (f"GST @ {Decimal(a.gst_rate).normalize():f}%", a.tax)]
-    rows.append(("Total contract value", a.total))
     if money(a.advance_amount) > 0:
-        rows += [("Advance on signing", a.advance_amount), ("Balance", money(a.total) - money(a.advance_amount))]
+        rows.append(("Balance after advance", money(a.total) - money(a.advance_amount)))
+    pdf.set_y(y_sum)
     for k, v in rows:
-        bold = k == "Total contract value"
-        pdf.set_x(16 + W * 0.5)
-        pdf.set_font("helvetica", "B" if bold else "", 9.5 if bold else 9)
-        pdf.set_text_color(*(INK if bold else MUTED))
-        pdf.cell(W * 0.28, 5.5, _t(k))
+        pdf.set_x(16 + W * 0.52)
+        pdf.set_font("helvetica", "", 8.5)
+        pdf.set_text_color(*MUTED)
+        pdf.cell(W * 0.26, 5.5, _t(k))
         pdf.set_text_color(*INK)
         pdf.cell(W * 0.22, 5.5, "Rs. " + inr(v), align="R", new_x="LMARGIN", new_y="NEXT")
-    pdf.ln(5)
+        pdf.set_draw_color(*LINE)
+        pdf.set_line_width(0.15)
+        pdf.line(16 + W * 0.52, pdf.get_y(), 16 + W, pdf.get_y())
+    pdf.ln(1.5)
+    pdf.set_x(16 + W * 0.52)
+    pdf.set_fill_color(*INK)
+    pdf.set_text_color(*WHITE)
+    pdf.set_font("helvetica", "B", 9.5)
+    pdf.cell(W * 0.24, 8, "  TOTAL VALUE", fill=True)
+    pdf.cell(W * 0.24, 8, _t(f"Rs. {inr(a.total)}  "), align="R", fill=True, new_x="LMARGIN", new_y="NEXT")
+    pdf.set_y(max(left_sum_end, pdf.get_y()) + 6)
 
     # terms
     for kind, text in blocks(render(a.body, ctx)):

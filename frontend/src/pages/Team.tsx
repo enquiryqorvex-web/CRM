@@ -1,15 +1,19 @@
-import { useState, type FormEvent, type ReactNode } from "react";
-import { Link, Navigate } from "react-router";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { Link, Navigate, useSearchParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { BarChart3, KeyRound, LocateFixed, Pencil, Search, Trash2, UserPlus } from "lucide-react";
+import { BarChart3, KeyRound, LayoutGrid, List, LocateFixed, Network, Pencil, Search, Trash2, UserPlus } from "lucide-react";
 import { toast } from "sonner";
-import { Tabs, Toggle } from "@/components/hrui";
+import { Seg, Tabs, Toggle } from "@/components/hrui";
+import { GLASS_CARD, GLASS_INPUT, GLASS_SUB, GlassModal, STUDIO_INPUT } from "@/components/MoneyGlass";
+import { OrgChartView, PeopleStage, PresencePulseStrip, TeamCardGrid } from "@/components/PeopleVisuals";
 import { Avatar, Modal, PageHeader, PageLoader, PasswordInput, Spinner } from "@/components/ui";
 import { api, errorMessage, type Role } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/format";
 import { currentPosition, fmtDate, fmtTime, PRESENCE, useDepartments, useEmployees, useHRMutation, useHRSettings, WEEKDAYS, type Employee, type HRSettings } from "@/lib/hr";
 import { hasModule } from "@/lib/modules";
+import { invalidInputCls } from "@/lib/moneyValidation";
+import { passwordStrength, validateEmail, validatePhone } from "@/lib/peopleValidation";
 
 type Tab = "members" | "settings";
 
@@ -31,12 +35,40 @@ export function TodayDot({ e }: { e: Employee }) {
 }
 
 /* ------------------------------------------------------------------ members */
-function AddMember({ open, onClose }: { open: boolean; onClose: () => void }) {
+function AddMember({
+  open,
+  onClose,
+  initial,
+}: {
+  open: boolean;
+  onClose: () => void;
+  initial?: { name?: string; email?: string; phone?: string };
+}) {
   const { user } = useAuth();
-  const [f, setF] = useState({ name: "", email: "", phone: "", password: "", role: "rep" as Role });
+  const emps = useEmployees().data ?? [];
+  const [f, setF] = useState({ name: initial?.name ?? "", email: initial?.email ?? "", phone: initial?.phone ?? "", password: "", role: "rep" as Role });
+  useEffect(() => {
+    if (open && (initial?.name || initial?.email || initial?.phone)) {
+      setF((s) => ({ ...s, name: initial.name ?? s.name, email: initial.email ?? s.email, phone: initial.phone ?? s.phone }));
+    }
+  }, [open, initial?.name, initial?.email, initial?.phone]);
+
   const add = useHRMutation(async (body: typeof f) => (await api.post("/api/users", { ...body, phone: body.phone || null })).data);
+
+  const nameErr = f.name.trim().length > 0 && f.name.trim().length < 2 ? "At least 2 characters" : null;
+  const emailErr = validateEmail(f.email, false);
+  const dupEmail = !!f.email.trim() && emps.some((e) => e.email.toLowerCase() === f.email.trim().toLowerCase());
+  const phoneErr = validatePhone(f.phone);
+  const pwInfo = passwordStrength(f.password);
+  const hasErr = !!(nameErr || emailErr || dupEmail || phoneErr || (f.password.length > 0 && f.password.length < 8));
+
   async function submit(e: FormEvent) {
     e.preventDefault();
+    if (f.name.trim().length < 2) return toast.error("Name must be at least 2 characters");
+    if (emailErr || !f.email.trim()) return toast.error(emailErr || "Email is required");
+    if (dupEmail) return toast.error("A team member with this email already exists");
+    if (phoneErr) return toast.error(phoneErr);
+    if (f.password.length < 8) return toast.error("Password must be at least 8 characters");
     try {
       await add.mutateAsync(f);
       toast.success(`${f.name} added to the team`, { description: "Set their department and designation from the Edit button." });
@@ -47,31 +79,68 @@ function AddMember({ open, onClose }: { open: boolean; onClose: () => void }) {
     }
   }
   return (
-    <Modal open={open} onClose={onClose} title="Add team member">
-      <form onSubmit={submit} className="space-y-4">
-        <div><label className="label" htmlFor="t-name">Name</label><input id="t-name" className="input" required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></div>
-        <div><label className="label" htmlFor="t-email">Email</label><input id="t-email" type="email" className="input" required value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></div>
-        <div className="grid grid-cols-2 gap-4">
-          <div><label className="label" htmlFor="t-phone">Mobile</label><input id="t-phone" className="input" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></div>
+    <GlassModal open={open} onClose={onClose} title="Add team member" subtitle="Create account with live validation & ID badge preview" width="max-w-3xl">
+      <form onSubmit={submit} className="grid gap-5 md:grid-cols-[1fr_240px]">
+        <div className={cn(GLASS_SUB, "space-y-3.5 p-4")}>
           <div>
-            <label className="label" htmlFor="t-role">Role</label>
-            <select id="t-role" className="input" value={f.role} onChange={(e) => setF({ ...f, role: e.target.value as Role })}>
-              <option value="rep">Sales rep / Telecaller</option>
-              <option value="manager">Manager</option>
-              {user?.role === "admin" && <option value="admin">Admin</option>}
-            </select>
+            <label className="label" htmlFor="t-name">Full name *</label>
+            <input id="t-name" className={cn(STUDIO_INPUT, invalidInputCls(!!nameErr))} required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="e.g. Karthik S" />
+            {nameErr && <span className="mt-1 block text-[11px] text-rose-600">{nameErr}</span>}
+          </div>
+          <div>
+            <label className="label" htmlFor="t-email">Work email *</label>
+            <input id="t-email" type="email" className={cn(STUDIO_INPUT, invalidInputCls(!!emailErr || dupEmail))} required value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} placeholder="name@qorvex.demo" />
+            {(emailErr || dupEmail) && <span className="mt-1 block text-[11px] text-rose-600">{dupEmail ? "Already in team" : emailErr}</span>}
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="label" htmlFor="t-phone">Mobile</label>
+              <input id="t-phone" className={cn(STUDIO_INPUT, invalidInputCls(!!phoneErr))} value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} placeholder="+91 98765 43210" />
+              {phoneErr && <span className="mt-1 block text-[11px] text-rose-600">{phoneErr}</span>}
+            </div>
+            <div>
+              <label className="label" htmlFor="t-role">Role</label>
+              <select id="t-role" className={STUDIO_INPUT} value={f.role} onChange={(e) => setF({ ...f, role: e.target.value as Role })}>
+                <option value="rep">Sales rep / Telecaller</option>
+                <option value="manager">Manager</option>
+                {user?.role === "admin" && <option value="admin">Admin</option>}
+              </select>
+            </div>
+          </div>
+          <div>
+            <div className="flex items-center justify-between">
+              <label className="label" htmlFor="t-pw">Temporary password *</label>
+              {pwInfo.label && <span className={cn("text-[11px] font-semibold", pwInfo.tone)}>{pwInfo.label}</span>}
+            </div>
+            <PasswordInput id="t-pw" required minLength={8} autoComplete="new-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} placeholder="At least 8 characters" />
           </div>
         </div>
-        <div>
-          <label className="label" htmlFor="t-pw">Temporary password</label>
-          <PasswordInput id="t-pw" required minLength={8} autoComplete="new-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} placeholder="At least 8 characters" />
-        </div>
-        <div className="flex justify-end gap-2 pt-2">
-          <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
-          <button className="btn-primary" disabled={add.isPending}>{add.isPending && <Spinner className="size-4 text-white" />} Add member</button>
-        </div>
+
+        {/* Live Employee ID Badge Preview */}
+        <aside className="flex flex-col justify-between overflow-hidden rounded-3xl border border-white/80 bg-white/80 shadow-[0_18px_45px_-18px_rgb(3_45_35/0.25)] backdrop-blur-xl">
+          <div>
+            <div className="bg-qorvex px-4 py-4 text-center text-white">
+              <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-brand-200">{user?.org.name ?? "Qorvex Solution"}</p>
+              <div className="mt-3 flex justify-center">
+                <Avatar name={f.name.trim() || "New Member"} size="lg" />
+              </div>
+              <p className="mt-2.5 truncate text-sm font-bold">{f.name.trim() || "New Member"}</p>
+              <span className="mt-1 inline-block rounded-full bg-brand-500/25 px-2.5 py-0.5 text-[10px] font-bold text-brand-200">
+                {ROLE_LABEL[f.role]}
+              </span>
+            </div>
+            <div className="space-y-1.5 p-4 text-xs text-stone-600">
+              <p className="truncate"><span className="text-stone-400">Email:</span> {f.email.trim() || "—"}</p>
+              <p className="truncate"><span className="text-stone-400">Phone:</span> {f.phone.trim() || "—"}</p>
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 border-t border-stone-200/60 bg-white/60 p-3">
+            <button type="button" className="btn-ghost py-1.5 text-xs" onClick={onClose}>Cancel</button>
+            <button className="btn-primary py-1.5 text-xs" disabled={add.isPending || hasErr}>{add.isPending && <Spinner className="size-3.5 text-white" />} Add member</button>
+          </div>
+        </aside>
       </form>
-    </Modal>
+    </GlassModal>
   );
 }
 
@@ -185,6 +254,8 @@ function Members() {
   const deps = useDepartments().data ?? [];
   const [q, setQ] = useState("");
   const [dep, setDep] = useState<string>("all");
+  const [presenceFilter, setPresenceFilter] = useState<"all" | "in" | "out" | "leave" | "none">("all");
+  const [view, setView] = useState<"list" | "grid" | "org">("grid");
   const [editing, setEditing] = useState<Employee | null>(null);
   const [pwFor, setPwFor] = useState<Employee | null>(null);
   const [removing, setRemoving] = useState<Employee | null>(null);
@@ -192,7 +263,14 @@ function Members() {
   if (emps.isLoading) return <PageLoader />;
   const all = emps.data ?? [];
   const inDep = (e: Employee) => dep === "all" || String(e.department_id ?? "none") === dep;
-  const list = all.filter((e) => inDep(e) && (!q || `${e.name} ${e.email} ${e.designation ?? ""} ${e.employee_code ?? ""}`.toLowerCase().includes(q.toLowerCase())));
+  const inPresence = (e: Employee) =>
+    presenceFilter === "all" || (presenceFilter === "none" ? !e.today : e.today === presenceFilter);
+  const list = all.filter(
+    (e) =>
+      inDep(e) &&
+      inPresence(e) &&
+      (!q || `${e.name} ${e.email} ${e.designation ?? ""} ${e.employee_code ?? ""}`.toLowerCase().includes(q.toLowerCase())),
+  );
   const chips: [string, string, number][] = [
     ["all", "All members", all.length],
     ...deps.map((d) => [String(d.id), d.name, all.filter((e) => e.department_id === d.id).length] as [string, string, number]),
@@ -212,33 +290,58 @@ function Members() {
   }
 
   return (
-    <>
-      <div className="mb-4 flex flex-wrap items-center gap-3">
+    <div className="space-y-4">
+      <PresencePulseStrip members={all} filter={presenceFilter} onFilter={setPresenceFilter} />
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="relative w-full sm:w-72">
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-stone-400" />
-          <input className="input py-2 pl-9" placeholder="Search name, ID, designation, email" value={q} onChange={(e) => setQ(e.target.value)} />
+          <input className={cn("input py-2 pl-9", GLASS_INPUT)} placeholder="Search name, ID, designation, email" value={q} onChange={(e) => setQ(e.target.value)} />
+        </div>
+        <div className="flex items-center gap-2">
+          {presenceFilter !== "all" && (
+            <button type="button" onClick={() => setPresenceFilter("all")} className="rounded-full bg-brand-50 px-3 py-1 text-xs font-semibold text-brand-700">
+              Clear status ✕
+            </button>
+          )}
+          <Seg
+            value={view}
+            onChange={setView}
+            options={[
+              ["list", <span key="l" className="inline-flex items-center gap-1"><List className="size-3.5" /> List</span> as unknown as string],
+              ["grid", <span key="g" className="inline-flex items-center gap-1"><LayoutGrid className="size-3.5" /> Cards</span> as unknown as string],
+              ["org", <span key="o" className="inline-flex items-center gap-1"><Network className="size-3.5" /> Org Chart</span> as unknown as string],
+            ]}
+          />
         </div>
       </div>
-      <div className="mb-4 flex flex-wrap gap-2">
+
+      <div className="flex flex-wrap gap-2">
         {chips.filter(([k, , n]) => k === "all" || n > 0 || k !== "none").map(([k, label, n]) => (
-          <button key={k} onClick={() => setDep(k)} className={cn("inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold ring-1", dep === k ? "bg-qorvex text-white ring-stone-900" : "bg-white text-stone-600 ring-stone-200 hover:ring-stone-300")}>
+          <button key={k} onClick={() => setDep(k)} className={cn("inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold ring-1 transition", dep === k ? "bg-qorvex text-white ring-stone-900" : "bg-white/80 text-stone-600 ring-stone-200 hover:ring-stone-300")}>
             {label}
             <span className={cn("rounded-full px-1.5 tabular-nums", dep === k ? "bg-white/20" : "bg-stone-100 text-stone-500")}>{n}</span>
           </button>
         ))}
       </div>
-      <div className="card overflow-hidden">
+
+      {view === "org" ? (
+        <OrgChartView members={list.filter((e) => e.is_active)} onEdit={setEditing} />
+      ) : view === "grid" ? (
+        <TeamCardGrid members={list} onEdit={setEditing} />
+      ) : (
+      <div className={cn(GLASS_CARD, "overflow-hidden")}>
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
-              <tr className="border-b border-stone-200 bg-stone-50 text-left text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+              <tr className="border-b border-stone-200/70 bg-white/50 text-left text-[11px] font-semibold uppercase tracking-wider text-stone-500">
                 <th className="px-5 py-3">User</th>
                 <th className="px-4 py-3">Role</th>
                 <th className="px-4 py-3">Department</th>
                 <th className="px-4 py-3">Joined</th>
                 <th className="px-4 py-3">Today</th>
                 <th className="px-4 py-3">Login access</th>
-                <th className="sticky right-0 bg-stone-50 px-4 py-3 text-right">Actions</th>
+                <th className="sticky right-0 bg-white/80 px-4 py-3 text-right backdrop-blur-sm">Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -247,7 +350,7 @@ function Members() {
                 const self = e.id === user?.id;
                 const lockedAdmin = e.role === "admin" && !isAdmin;
                 return (
-                  <tr key={e.id} className="group border-b border-stone-100 last:border-0 hover:bg-stone-50">
+                  <tr key={e.id} className="group border-b border-stone-200/50 last:border-0 hover:bg-white/70">
                     <td className="px-5 py-3">
                       <Link to={`/team/${e.id}`} className="flex items-center gap-3">
                         <Avatar name={e.name} size="sm" className={cn(!e.is_active && "opacity-50")} />
@@ -273,7 +376,7 @@ function Members() {
                         {e.is_active ? "Active" : "Inactive"}
                       </button>
                     </td>
-                    <td className="sticky right-0 bg-white px-3 py-2 text-right group-hover:bg-stone-50">
+                    <td className="sticky right-0 bg-white/75 px-3 py-2 text-right backdrop-blur-sm group-hover:bg-white/95">
                       <div className="inline-flex">
                         <Link to={`/team/${e.id}`} className="rounded-lg p-2 text-stone-400 hover:bg-white hover:text-brand-700" title="Report" aria-label={`Report for ${e.name}`}><BarChart3 className="size-4" /></Link>
                         <button className="rounded-lg p-2 text-stone-400 hover:bg-white hover:text-brand-700" onClick={() => setEditing(e)} title="Edit" aria-label={`Edit ${e.name}`}><Pencil className="size-4" /></button>
@@ -292,6 +395,7 @@ function Members() {
           </table>
         </div>
       </div>
+      )}
       <Modal open={!!editing} onClose={() => setEditing(null)} title="Edit employee" width="max-w-2xl">
         {editing && <EditEmployee key={editing.id} emp={editing} onClose={() => setEditing(null)} />}
       </Modal>
@@ -301,7 +405,7 @@ function Members() {
       <Modal open={!!removing} onClose={() => setRemoving(null)} title="Delete user">
         {removing && <DeleteEmployee key={removing.id} emp={removing} people={all} onClose={() => setRemoving(null)} />}
       </Modal>
-    </>
+    </div>
   );
 }
 
@@ -566,13 +670,17 @@ function Settings() {
 export default function TeamPage() {
   const { user, isManager } = useAuth();
   const emps = useEmployees();
+  const [params, setParams] = useSearchParams();
   const [tab, setTab] = useState<Tab>("members");
-  const [adding, setAdding] = useState(false);
+  const onboardName = params.get("onboardName") ?? undefined;
+  const onboardEmail = params.get("onboardEmail") ?? undefined;
+  const onboardPhone = params.get("onboardPhone") ?? undefined;
+  const [adding, setAdding] = useState(() => !!(onboardName || onboardEmail));
   if (!isManager) return <Navigate to="/" replace />;
   const active = emps.data?.filter((e) => e.is_active).length ?? 0;
 
   return (
-    <div className="animate-fade-in">
+    <PeopleStage className="animate-fade-in">
       <PageHeader
         title="Team"
         subtitle={`${active} active members in ${user?.org.name}`}
@@ -581,7 +689,14 @@ export default function TeamPage() {
       {hasModule("hr") && <Tabs tabs={[["members", "Members"], ["settings", "HR settings"]]} value={tab} onChange={setTab} />}
       {tab === "members" && <Members />}
       {tab === "settings" && <Settings />}
-      <AddMember open={adding} onClose={() => setAdding(false)} />
-    </div>
+      <AddMember
+        open={adding}
+        initial={onboardName || onboardEmail || onboardPhone ? { name: onboardName, email: onboardEmail, phone: onboardPhone } : undefined}
+        onClose={() => {
+          setAdding(false);
+          if (onboardName || onboardEmail || onboardPhone) setParams({}, { replace: true });
+        }}
+      />
+    </PeopleStage>
   );
 }

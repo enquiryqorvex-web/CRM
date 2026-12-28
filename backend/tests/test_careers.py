@@ -84,7 +84,7 @@ with TestClient(app) as c:
 
     r = c.get(f"/api/public/careers/{key}").json()
     titles = [j["title"] for j in r["jobs"]]
-    ok(r["company"] == "Sunrise Realty" and "Sales Executive" in titles and "Telecaller" in titles and "Secret role" not in titles,
+    ok(r["company"] == "Qorvex Solution" and "Sales Executive" in titles and "Telecaller" in titles and "Secret role" not in titles,
        "public list: only jobs marked public")
     ok("salary_min" not in str(r) and "description" not in r["jobs"][0], "public list hides salary and long text")
     ok(c.get("/api/public/careers/nope-not-a-key").status_code == 404, "unknown site key -> 404")

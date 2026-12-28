@@ -3,7 +3,9 @@ import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "r
 import { Link } from "react-router";
 import { AlertTriangle, Download, FileText, Lock, MessageSquare, Paperclip, Send, Star, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
-import { Avatar, Modal, Spinner } from "@/components/ui";
+import { Avatar, Spinner } from "@/components/ui";
+import { GLASS_SUB, GlassModal, STUDIO_INPUT } from "@/components/MoneyGlass";
+import { invalidInputCls } from "@/lib/moneyValidation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, errorMessage, type User } from "@/lib/api";
 import { cn, dateTime, relTime } from "@/lib/format";
@@ -491,60 +493,166 @@ export function NewTicketModal({ open, onClose, type, leadId, onCreated }: { ope
   };
 
   const sla = meta.data?.sla_hours[f.priority];
+  const subErr = f.subject.trim().length > 0 && f.subject.trim().length < 3 ? "At least 3 characters" : null;
+  const descErr = f.description.trim().length > 0 && f.description.trim().length < 10 ? "Add a bit more detail (10+ chars)" : null;
+  const hasErr = !!(subErr || descErr || f.subject.trim().length < 3 || f.description.trim().length < 10);
+
+  const templates = type === "support"
+    ? [
+        { label: "Call / mic issue", category: cats[0]?.key ?? "general", priority: "high" as TicketPriority, subject: "Call audio / microphone not working", description: "1. Page (Call Queue / Lead):\n2. Browser:\n3. What happened:" },
+        { label: "WhatsApp / Email", category: cats[0]?.key ?? "general", priority: "high" as TicketPriority, subject: "Messages not sending or syncing", description: "1. Channel (WhatsApp / Email):\n2. Error shown:\n3. Lead/Number affected:" },
+        { label: "Import / Data", category: cats[0]?.key ?? "general", priority: "medium" as TicketPriority, subject: "Excel import or lead data issue", description: "1. File name / rows:\n2. What happened:\n3. Expected result:" },
+      ]
+    : [
+        { label: "Add team user", category: cats[0]?.key ?? "new_feature", priority: "medium" as TicketPriority, subject: "Add new user seat / role change", description: "Name:\nEmail:\nRole (Rep / Manager):" },
+        { label: "Custom report", category: cats[0]?.key ?? "new_feature", priority: "low" as TicketPriority, subject: "New report or dashboard metric", description: "What metric do you need?\nWho will use it?" },
+      ];
+
   return (
-    <Modal open={open} onClose={onClose} title={type === "support" ? "New support ticket" : "New request"}>
-      <form onSubmit={submit} className="space-y-4">
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label className="label" htmlFor="tk-cat">Category</label>
-            <select id="tk-cat" className="input" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>
-              {cats.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
-            </select>
+    <GlassModal
+      open={open}
+      onClose={onClose}
+      title={type === "support" ? "New support ticket" : "New feature / access request"}
+      subtitle="Pick a quick template or describe what you need"
+      width="max-w-4xl"
+    >
+      <form onSubmit={submit} className="grid gap-5 md:grid-cols-[1fr_260px]">
+        <div className={cn(GLASS_SUB, "space-y-4 p-4")}>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-semibold text-stone-400">Quick fill:</span>
+            {templates.map((tp) => (
+              <button
+                key={tp.label}
+                type="button"
+                onClick={() => setF({ ...f, category: tp.category, priority: tp.priority, subject: tp.subject, description: tp.description })}
+                className="rounded-full border border-white/85 bg-white/75 px-2.5 py-0.5 text-[11px] font-semibold text-stone-600 transition hover:border-brand-300 hover:text-brand-700"
+              >
+                {tp.label}
+              </button>
+            ))}
           </div>
-          <div>
-            <label className="label" htmlFor="tk-pri">Priority</label>
-            <select id="tk-pri" className="input" value={f.priority} onChange={(e) => setF({ ...f, priority: e.target.value as TicketPriority })}>
-              {PRIORITIES.map((p) => <option key={p} value={p}>{PRIORITY_LABEL[p]}</option>)}
-            </select>
-          </div>
-        </div>
-        <div>
-          <label className="label" htmlFor="tk-sub">Subject</label>
-          <input id="tk-sub" className="input" required minLength={3} maxLength={200} value={f.subject} onChange={(e) => setF({ ...f, subject: e.target.value })}
-            placeholder={type === "support" ? "e.g. Call recording not uploading" : "e.g. Add 3 more users"} />
-        </div>
-        <div>
-          <label className="label" htmlFor="tk-desc">Details</label>
-          <textarea id="tk-desc" className="input min-h-28" required maxLength={5000} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })}
-            placeholder="What happened, what you expected, steps to repeat it…" />
-        </div>
-        <div>
-          <label className="flex w-fit cursor-pointer items-center gap-1.5 text-sm font-semibold text-stone-600 hover:text-brand-700">
-            <Paperclip className="size-4" /> Attach screenshots or files
-            <input type="file" multiple accept={ATTACH_ACCEPT} className="hidden" onChange={addFiles} />
-          </label>
-          {files.length > 0 && (
-            <ul className="mt-2 space-y-1">
-              {files.map((file, i) => (
-                <li key={i} className="flex items-center gap-2 rounded-lg bg-stone-50 px-3 py-1.5 text-sm">
-                  <FileText className="size-4 shrink-0 text-stone-400" />
-                  <span className="min-w-0 flex-1 truncate">{file.name}</span>
-                  <span className="text-xs text-stone-400">{fileSize(file.size)}</span>
-                  <button type="button" className="text-stone-400 hover:text-rose-600" aria-label={`Remove ${file.name}`} onClick={() => setFiles(files.filter((_, j) => j !== i))}>
-                    <X className="size-4" />
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="label" htmlFor="tk-cat">Category</label>
+              <select id="tk-cat" className={STUDIO_INPUT} value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>
+                {cats.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="label">Priority</label>
+              <div className="grid grid-cols-4 gap-1.5">
+                {PRIORITIES.map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() => setF({ ...f, priority: p })}
+                    className={cn(
+                      "rounded-xl border py-1.5 text-[11px] font-bold transition",
+                      f.priority === p
+                        ? "border-brand-500 bg-brand-500 text-white shadow-xs"
+                        : "border-white/80 bg-white/70 text-stone-600 hover:bg-white",
+                    )}
+                  >
+                    {PRIORITY_LABEL[p]}
                   </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          <p className="mt-1 text-xs text-stone-400">Images, PDF, Office, text, ZIP or MP4 · up to {ATTACH_MAX_MB} MB each</p>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <label className="label" htmlFor="tk-sub">Subject *</label>
+            <input
+              id="tk-sub"
+              className={cn(STUDIO_INPUT, invalidInputCls(!!subErr))}
+              required
+              minLength={3}
+              maxLength={200}
+              value={f.subject}
+              onChange={(e) => setF({ ...f, subject: e.target.value })}
+              placeholder={type === "support" ? "e.g. Call recording not uploading" : "e.g. Add 3 more users"}
+            />
+            {subErr && <span className="mt-1 block text-[11px] text-rose-600">{subErr}</span>}
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between">
+              <label className="label" htmlFor="tk-desc">Details *</label>
+              <span className="text-[10px] tabular-nums text-stone-400">{f.description.length}/5000</span>
+            </div>
+            <textarea
+              id="tk-desc"
+              className={cn(STUDIO_INPUT, "min-h-28", invalidInputCls(!!descErr))}
+              required
+              maxLength={5000}
+              value={f.description}
+              onChange={(e) => setF({ ...f, description: e.target.value })}
+              placeholder="What happened, what you expected, steps to repeat it…"
+            />
+            {descErr && <span className="mt-1 block text-[11px] text-rose-600">{descErr}</span>}
+          </div>
+
+          <div>
+            <label className="flex w-fit cursor-pointer items-center gap-1.5 rounded-full border border-white/80 bg-white/75 px-3 py-1.5 text-xs font-semibold text-stone-700 transition hover:border-brand-300 hover:text-brand-700">
+              <Paperclip className="size-3.5" /> Attach screenshots or files ({files.length}/10)
+              <input type="file" multiple accept={ATTACH_ACCEPT} className="hidden" onChange={addFiles} />
+            </label>
+            {files.length > 0 && (
+              <ul className="mt-2 space-y-1">
+                {files.map((file, i) => (
+                  <li key={i} className="flex items-center gap-2 rounded-xl bg-white/75 px-3 py-1.5 text-xs">
+                    <FileText className="size-3.5 shrink-0 text-stone-400" />
+                    <span className="min-w-0 flex-1 truncate">{file.name}</span>
+                    <span className="text-[11px] text-stone-400">{fileSize(file.size)}</span>
+                    <button type="button" className="text-stone-400 hover:text-rose-600" aria-label={`Remove ${file.name}`} onClick={() => setFiles(files.filter((_, j) => j !== i))}>
+                      <X className="size-3.5" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         </div>
-        {sla && <p className="text-xs text-stone-500">Target: sorted within {sla >= 24 ? `${sla / 24} day${sla > 24 ? "s" : ""}` : `${sla} hours`}.</p>}
-        <div className="flex justify-end gap-2">
-          <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
-          <button className="btn-primary" disabled={sending}>{sending && <Spinner className="size-4" />} {sending && files.length ? "Uploading…" : "Raise"}</button>
-        </div>
+
+        {/* Live SLA & Ticket Preview */}
+        <aside className="flex flex-col justify-between overflow-hidden rounded-3xl border border-white/80 bg-white/80 shadow-[0_18px_45px_-18px_rgb(3_45_35/0.25)] backdrop-blur-xl">
+          <div>
+            <div className="bg-qorvex px-4 py-3.5 text-white">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-brand-200">
+                {type === "support" ? "Support Ticket" : "Feature Request"}
+              </p>
+              <p className="mt-1 line-clamp-2 text-sm font-bold">{f.subject.trim() || "Your subject"}</p>
+            </div>
+            <div className="space-y-3 p-4 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-stone-400">Priority</span>
+                <span className={cn("font-bold", PRIORITY_TONE[f.priority])}>{PRIORITY_LABEL[f.priority]}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-stone-400">Category</span>
+                <span className="font-semibold text-stone-700">{cats.find((c) => c.key === f.category)?.label ?? f.category}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-stone-400">Attachments</span>
+                <span className="font-semibold text-stone-700">{files.length} file(s)</span>
+              </div>
+              {sla && (
+                <div className="rounded-2xl bg-brand-50/80 p-3 text-brand-900">
+                  <p className="text-[10px] font-bold uppercase tracking-wide opacity-75">Expected response</p>
+                  <p className="mt-0.5 text-sm font-bold">
+                    Within {sla >= 24 ? `${sla / 24} day${sla > 24 ? "s" : ""}` : `${sla} hours`}
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 border-t border-stone-200/60 bg-white/60 p-3">
+            <button type="button" className="btn-ghost py-1.5 text-xs" onClick={onClose}>Cancel</button>
+            <button className="btn-primary py-1.5 text-xs" disabled={sending || hasErr}>{sending && <Spinner className="size-3.5" />} {sending && files.length ? "Uploading…" : "Raise"}</button>
+          </div>
+        </aside>
       </form>
-    </Modal>
+    </GlassModal>
   );
 }

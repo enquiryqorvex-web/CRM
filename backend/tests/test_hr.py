@@ -95,7 +95,11 @@ with TestClient(app) as c:
     b = c.get("/api/hr/attendance/board", headers=M).json()
     rows = {x["user_id"]: x for x in b["rows"]}
     ok(len(b["rows"]) == 6 and rows[priya]["status"] == "half_day" and sum(b["counts"].values()) == 6, f"board for today: {b['counts']}")
-    past = today - timedelta(days=3 if (today - timedelta(days=3)).weekday() != 6 else 4)
+    # a past working day: not Sunday (weekly off) and not a sample holiday (e.g. Christmas, 3 days before 28 Dec)
+    holidays = {h["date"] for h in c.get("/api/hr/settings", headers=M).json().get("holidays", [])}
+    past = today - timedelta(days=3)
+    while past.weekday() == 6 or past.isoformat() in holidays:
+        past -= timedelta(days=1)
     ok(all(r_["status"] in ("present", "late", "half_day", "leave", "absent") for r_ in c.get(f"/api/hr/attendance/board?day={past}", headers=M).json()["rows"]), "past day has final statuses")
 
     rep = c.get(f"/api/hr/attendance/report?start={today - timedelta(days=20)}&end={today}&user_id={karthik}", headers=P).json()
